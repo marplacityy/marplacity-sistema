@@ -64,6 +64,7 @@ export function nombreParaAmazon(nombre) {
     .replace(/\s*\/\/.*$/, ' ')                       // "iPhone 16 Black // SIM + eSIM": lo de atrás es una aclaración
     .replace(/\([^)]*\)/g, ' ')                      // "(Usado Grado A, 100% Ampsentrix)" no es parte del modelo
     .replace(/^\s*accesorios?\s+/i, '')              // "Accesorio Magic Keyboard…"
+    .replace(/(^|\s)c\/\s*\S+/gi, ' ')                // "c/Micrófono": con micrófono, no es parte del modelo
     .replace(/\s+-\s+(?=[A-Z0-9]*\d)[A-Z0-9]{5,}\s*$/, ' ')   // " - MJEL4LS": el código del proveedor
     .replace(/\b\d{1,2}\s?\+\s?(?=\d{2,4}\s?(?:gb|tb)\b)/gi, ' ')   // "12+256GB": los 12 son de RAM
     .replace(/(^|\s)\d{1,2}\+(?=\s|$)/g, ' ')         // "S26 Ultra 12+": lo mismo, suelto
@@ -192,8 +193,13 @@ const COLOR_EN_CASTELLANO = {
 };
 
 const sinAcentos = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-// "3rd", "3nd" (así lo escribe Amazon a veces) son el 3.
-const palabrasDe = s => sinAcentos(s).split(/[^a-z0-9]+/).filter(Boolean).map(w => w.replace(/^(\d+)(st|nd|rd|th)$/, '$1'));
+// Palabras del nombre de un equipo que una tienda puede no escribir sin que sea otro modelo.
+const DE_RELLENO = new Set(['galaxy', 'the', 'on', 'go', 'de', 'con', 'y', 'with', 'and', 'new', 'nuevo', 'nueva', 'edition', 'version', 'bivolt', 'portable', 'portatil', 'bluetooth', 'wireless', 'inalambrico',
+  'parlante', 'speaker', 'tablet', 'tableta', 'celular', 'smartphone', 'telefono', 'notebook', 'laptop', 'consola', 'console', 'auriculares', 'headphones', 'earbuds']);
+// "3rd", "3nd" (así lo escribe Amazon a veces) son el 3, y "15in" o "15inch" son 15.
+const palabrasDe = s => sinAcentos(s).split(/[^a-z0-9]+/).filter(Boolean).map(w => w.replace(/^(\d+)(st|nd|rd|th|in|inch)$/, '$1'));
+// Un número con su unidad ("2k", "5g", "120hz") no es otro modelo: "Pad 2" no es "2K".
+const esMedida = w => /^\d+(k|g|w|v|hz|mm|cm|kg|mp|ft|gb|tb|mb|mah|wh|nits)$/.test(w);
 const esCapacidad = w => /^\d+(gb|tb)$/.test(w);
 
 /**
@@ -225,62 +231,264 @@ const PIDE_ACCESORIO = new RegExp(`\\b(${DE_ACCESORIO})s?\\b`);
 const PIDE_ACCESORIO_DE_RELOJ = new RegExp(`\\b(${DE_ACCESORIO.split('|').filter(w => !['case', 'strap', 'band', 'correa', 'pulsera', 'malla'].includes(w)).join('|')})s?\\b`);
 const ES_RELOJ = /\bwatch\b.*(\b(series|ultra|se)\b|\d{2}\s?mm\b)/;
 const ES_PARA_OTRO = new RegExp(`\\b(${DE_ACCESORIO})s?\\s+(?:\\S+\\s+){0,2}(for|para|compatible)\\b|\\bcompatible (with|con)\\b|\\bscreen protector\\b|\\btempered glass\\b|\\bvidrio templado\\b`);
+// "Samsung Galaxy S25 Ultra Silicone Case Gray" es la funda del equipo, no el equipo. El
+// estuche de unos auriculares sí es parte del producto ("with MagSafe Charging Case").
+const ES_FUNDA = /\b(case|cover|funda|carcasa|sleeve|skin)s?\b/;
+const ESTUCHE_PROPIO = /\b(charging|smart|carrying|travel)\s+case\b/g;
+// Un equipo vendido junto con otras cosas: la foto muestra todo el paquete.
+const ES_PAQUETE = /\b(bundle|combo)\b/;
+
+/**
+ * Si un título dice ser PARA el equipo buscado ("TALLYOO for MacBook Air 15 inch Case",
+ * "Batería para Acer Aspire"): es un accesorio suyo, se llame como se llame. `marca` es la
+ * primera palabra del modelo.
+ */
+const esParaElEquipo = (titulo, marca) => /^[a-z0-9]+$/.test(marca || '') && new RegExp(`\\b(for|para|fits|compatible with|compatible con)\\s+(?:(?:the|new|apple|el|la|los|las|nuevo|nueva)\\s+)*${marca}\\b`).test(titulo);
+
+// ── La página donde está la foto ─────────────────────────────
+//
+// El buscador corta los títulos ("…46mm Aluminum Case with Olive ..."), y lo que falta —el
+// color, el código de una notebook— suele estar entero en la dirección de la página
+// ("…-aluminum-case-with-olive-sport-band-s-m-dark-bronze-2026/6597812"). Hasta el
+// 4/12/2026 solo se miraba el título: de 62 búsquedas, 35 volvían sin ninguna foto marcada
+// porque el color no se podía confirmar.
+
+/**
+ * Si la página es un listado (un buscador, una categoría) y no la de un producto: su foto
+ * puede ser de cualquiera de los que lista y su dirección es lo que alguien buscó, así
+ * que no confirma nada. Exportado para el test.
+ */
+export function esPaginaDeListado(pagina) {
+  let u;
+  try { u = new URL(String(pagina || '')); } catch { return false; }
+  const h = u.hostname, ruta = u.pathname;
+  if (/(^|\.)mercadoli[bv]re\./.test(h)) return /^listado\./.test(h) || /^\/(c|ofertas|tienda)(\/|$)/.test(ruta);
+  if (/(^|\.)amazon\./.test(h)) return !/\/(dp|gp\/product|gp\/aw\/d|product-reviews)\//.test(ruta);
+  if (/(^|\.)bestbuy\./.test(h)) return /^\/site\//.test(ruta) && !/^\/site\/(reviews|questions)\//.test(ruta) && !/\.p$/.test(ruta);
+  return false;
+}
+
+/**
+ * Lo que dice la dirección de la página de un producto, como texto: "apple watch series
+ * 12 gps 46mm aluminum case with olive sport band s m dark bronze 2026 6597812". Vacío si
+ * es un listado. Exportado para el test.
+ */
+export function textoDePagina(pagina) {
+  if (!pagina || esPaginaDeListado(pagina)) return '';
+  try {
+    return decodeURIComponent(new URL(String(pagina)).pathname).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  } catch { return ''; }
+}
+
+/**
+ * El número de producto que trae la dirección de una página (el SKU de BestBuy, el ASIN de
+ * Amazon, la publicación de MercadoLibre), o '' si no se reconoce. El mismo producto
+ * aparece en varios resultados y no todas sus direcciones dicen el nombre
+ * ("/product/x/JJGCQLK6JZ" y "/product/apple-macbook-air-…-starlight/JJGCQLK6JZ"): con
+ * este número, lo que dice una vale para todas. Exportado para el test.
+ */
+export function productoDePagina(pagina) {
+  let u;
+  try { u = new URL(String(pagina || '')); } catch { return ''; }
+  if (esPaginaDeListado(pagina)) return '';
+  const h = u.hostname, ruta = u.pathname;
+  if (/(^|\.)amazon\./.test(h)) return (/\/(?:dp|gp\/product|gp\/aw\/d|product-reviews)\/([A-Z0-9]{10})(?:[/?]|$)/.exec(ruta) || [])[1] || '';
+  if (/(^|\.)mercadoli[bv]re\./.test(h)) return (/\b(ML[A-Z]{1,2})-?(\d{6,})\b/.exec(ruta) || []).slice(1).join('') || '';
+  if (/(^|\.)bestbuy\./.test(h)) return (/\/((?=[A-Za-z0-9]*\d)[A-Za-z0-9]{6,12})(?:\.p)?\/?$/.exec(ruta) || [])[1] || '';
+  return '';
+}
+
+// Colores que cada marca llama a su manera: el verde militar de JBL es "Squad".
+const ALIAS_DE_COLOR = [{ si: /militar|camufla|camo\b/, vale: ['squad', 'camo', 'camouflage', 'camuflaje', 'camuflado', 'militar'] }];
+
+// Los colores que una tienda pone en el nombre de una notebook.
+const COLORES_BASICOS = ['black', 'white', 'blue', 'red', 'green', 'pink', 'gray', 'grey', 'silver', 'gold', 'purple', 'negro', 'negra', 'blanco', 'blanca', 'azul', 'rojo', 'verde', 'rosa', 'gris', 'plata', 'plateado', 'dorado'];
+
+// ── Notebooks: el nombre es una ficha técnica ────────────────
+//
+// "Acer A14-52M-72FH Intel Core Ultra 7 256V 16GB RAM 14" WUXGA IPS Windows 11". Ninguna
+// tienda titula así: ponen la línea ("Aspire 14 AI"), a veces la familia del código
+// ("A14-52M", "E1504FA", "DC15250") y casi nunca el código entero, que termina en la
+// configuración. Pedirle al título cada número de la ficha no dejaba pasar ninguna foto:
+// las 14 notebooks de la tienda volvían vacías (lo vio Juni el 24/11/2026).
+
+const CODIGO_DE_EQUIPO = /^(?=.*\d)(?=.*[a-z])[a-z0-9]+(?:-[a-z0-9]+)*$/i;
+const soloLetrasYNumeros = t => sinAcentos(t).replace(/[^a-z0-9]/g, '');
+
+/**
+ * Lo que identifica a una notebook cuyo nombre es su ficha técnica, o null si el nombre
+ * no es de esos. Exportado para el test.
+ *
+ *   marca     la primera palabra
+ *   familias  cómo puede aparecer su código en un título, sin guiones: el principio que
+ *             nombra al modelo ("a1452m" de A14-52M-72FH), el tramo más largo, y en los
+ *             códigos de una pieza ("83JT0047US") también sus cuatro primeras letras
+ *   pantalla  las pulgadas ("15.6")
+ *   procesador  los números que nombran al procesador ("256v", "13900h", "220")
+ */
+export function fichaDeNotebook(nombre) {
+  const texto = String(nombre || '').replace(/\s+/g, ' ').trim();
+  if (!/\b(intel|amd|ryzen|snapdragon|celeron|pentium|core\s+(?:i\d|ultra|\d)|windows)\b/i.test(texto)) return null;
+  const palabras = texto.split(' ');
+  // El código viene enseguida de la marca (a lo sumo después de la línea: "Dell 15 DC15250").
+  const codigo = palabras.slice(1, 4).find(w => CODIGO_DE_EQUIPO.test(w) && soloLetrasYNumeros(w).length >= 7);
+  if (!codigo) return null;
+  const tramos = codigo.split('-').map(soloLetrasYNumeros);
+  let principio = '';
+  for (const t of tramos) { principio += t; if (principio.length >= 6) break; }
+  const largo = [...tramos].sort((a, b) => b.length - a.length)[0];
+  const familias = [...new Set([principio, largo.length >= 6 ? largo : '', tramos.length === 1 && principio.length >= 9 ? principio.slice(0, 4) : ''].filter(Boolean))];
+  const resto = texto.slice(texto.indexOf(codigo) + codigo.length);
+  const pantalla = /(\d{2}(?:[.,]\d)?)\s*(?:''|"|”|″|pulgadas|inch)/i.exec(resto)?.[1].replace(',', '.') || '';
+  // El procesador: tres a cinco cifras con hasta dos letras ("256V", "13900H", "1355U", "220").
+  // Los Snapdragon se nombran con guiones ("X1-26-100"): ese va entero, pegado.
+  const conGuiones = (/\bx\d-\d{2}-\d{3}\b/i.exec(resto) || [])[0] || '';
+  const procesador = conGuiones ? [soloLetrasYNumeros(conGuiones)]
+    : [...new Set(palabrasDe(resto.replace(/\b\d+\s?(?:gb|tb|hz|mm)\b/gi, ' ')).filter(w => /^\d{3,5}[a-z]{0,2}$/.test(w)))];
+  return { marca: sinAcentos(palabras[0]), codigo: soloLetrasYNumeros(codigo), familias, pantalla, procesador };
+}
+
+/**
+ * Si un título es de la notebook de `ficha`: 'codigo' cuando nombra su código o la
+ * familia del código (es ese equipo, quizás con otra memoria o disco: se ve igual),
+ * 'parecida' cuando es de la misma marca, con el mismo procesador y la misma pantalla
+ * pero sin código a la vista (casi seguro la misma línea: queda para revisar), o ''.
+ */
+function esLaNotebook(ficha, titulo) {
+  const pegado = soloLetrasYNumeros(titulo);
+  if (ficha.familias.some(f => pegado.includes(f))) return 'codigo';
+  const enTitulo = new Set(palabrasDe(titulo));
+  if (!enTitulo.has(ficha.marca) || !ficha.procesador.length || !ficha.procesador.every(w => enTitulo.has(w) || pegado.includes(w))) return '';
+  // Las pulgadas, no los "16GB" de memoria: el número suelto, sin GB ni más cifras detrás.
+  // En la dirección de una página el punto se pierde: "15-6-fhd".
+  if (ficha.pantalla && !new RegExp(`(^|[^\\d.,])${ficha.pantalla.replace('.', '[., -]')}(?!\\d|\\s?(?:gb|tb|g\\b)|[.,]\\d)`, 'i').test(String(titulo))) return '';
+  return 'parecida';
+}
 
 /**
  * Las candidatas para revisar a mano, a partir de los resultados de una búsqueda
- * ({title, thumbnail}). Exportado para el test.
+ * ({title, thumbnail, pagina}). Exportado para el test.
  *
  * Solo fotos de producto de las tres tiendas, y solo del modelo pedido. Para un equipo el
  * título tiene que traer todo lo que lleva número ("17", "s26", "m4": ahí está el modelo),
  * las variantes pedidas ("pro", "max") y casi todas las demás palabras; no puede ser de
- * otra variante ("16" no es "16e" ni "16 Pro"), ni un accesorio para ese equipo. Para lo
- * demás (relojes, accesorios, cables, parlantes), que se titulan con la malla, el color y
- * las medidas, alcanza con la mitad de las palabras; en un reloj o un parlante, además,
- * los números sueltos ("Ultra 4" no es "Ultra 2").
+ * otra variante ("16" no es "16e" ni "16 Pro"), ni un accesorio para ese equipo, ni su
+ * funda, ni un paquete con otras cosas. Para lo demás (relojes, accesorios, cables,
+ * parlantes), que se titulan con la malla, el color y las medidas, alcanza con la mitad de
+ * las palabras; en un reloj o un parlante, además, los números sueltos ("Ultra 4" no es
+ * "Ultra 2").
  *
- * El color no se exige —los títulos vienen cortados— pero se anota si aparece, en inglés
- * o en castellano (MercadoLibre): con color cargado, el sistema solo elige solas las que
- * lo nombran. Es más permisivo que `elegirImagenes` porque nada se guarda sin que el
- * dueño lo vea.
+ * Una notebook se reconoce de otra manera (`fichaDeNotebook`): por la familia de su
+ * código o, sin código a la vista, por la marca con el procesador y la pantalla. Estas
+ * últimas llevan `aproximada`: el sistema las muestra con un aviso.
+ *
+ * Dos palabras que una tienda escribe pegadas valen igual ("Party Box" y "PartyBox").
+ *
+ * Lo que el título no alcanza a decir porque llega cortado se busca en la dirección de la
+ * página (`textoDePagina`): sirve para encontrar el modelo y para confirmar el color, no
+ * para descartar.
+ *
+ * El color no se exige, pero se anota si aparece (`color`), en inglés o en castellano
+ * (MercadoLibre): con color cargado, el sistema solo elige solas las que lo nombran. En
+ * una notebook casi ninguna tienda lo nombra y el código ya dice cuál es: vale salvo que
+ * la página nombre OTRO color. La foto que sale de un listado lleva `listado` y nunca
+ * confirma el color: puede ser de cualquiera de los productos de esa página. Es más
+ * permisivo que `elegirImagenes` porque nada se guarda sin que el dueño lo vea.
  */
 export function candidatasDeResultados(resultados, { nombre, titulo, color, esAccesorio = false, max = 16 } = {}) {
-  const base = nombreParaAmazon(titulo || nombre);
-  const colores = palabrasDe(nombreParaAmazon(color));
-  const enMinuscula = sinAcentos(base);
-  const buscaAccesorio = esAccesorio || (ES_RELOJ.test(enMinuscula) ? PIDE_ACCESORIO_DE_RELOJ : PIDE_ACCESORIO).test(enMinuscula);
-  const suelto = buscaAccesorio || /watch|parlante|speaker/i.test(base);
-  const pedidas = [...new Set(palabrasDe(base))].filter(w => w !== 'apple' && !/^\d+(gb|tb|mm)$/.test(w) && !/^[45]g$/.test(w) && !colores.includes(w) && !(suelto && esPalabraDeColor(w)));
-  if (!pedidas.length) return [];
-  const conNumero = pedidas.filter(w => /\d/.test(w));
-  const deVariante = pedidas.filter(w => VARIANTES.includes(w));
-  const resto = pedidas.filter(w => !/\d/.test(w) && !VARIANTES.includes(w));
-  // De las palabras sin número puede faltar alguna (la marca, "galaxy"), según cuántas son.
-  const puedenFaltar = resto.length <= 2 ? 0 : resto.length <= 4 ? 1 : 2;
-  const esElModelo = enTitulo => suelto
-    ? (buscaAccesorio || pedidas.filter(w => /^\d+$/.test(w)).every(w => enTitulo.has(w))) && pedidas.filter(w => enTitulo.has(w)).length >= Math.max(1, Math.ceil(pedidas.length / 2))
-    : conNumero.every(w => enTitulo.has(w)) && deVariante.every(w => enTitulo.has(w)) && resto.filter(w => !enTitulo.has(w)).length <= puedenFaltar;
+  // "Starlight Al Sand Sport Band": "Al" es aluminio, y ninguna tienda lo abrevia así.
+  const colores = palabrasDe(nombreParaAmazon(color)).filter(w => w !== 'al');
+  // El modelo se reconoce por el título que armó la IA o por el nombre de la lista, el que
+  // coincida: la IA a veces suma palabras que ninguna tienda escribe ("con Micrófono").
+  const modelos = [...new Set([nombreParaAmazon(titulo || nombre), nombreParaAmazon(nombre)].filter(Boolean))].map(base => reglasDelModelo(base, colores, esAccesorio)).filter(Boolean);
+  const notebook = fichaDeNotebook(nombreParaAmazon(nombre)) || fichaDeNotebook(nombreParaAmazon(titulo));
+  if (!modelos.length && !notebook) return [];
+  // Cada palabra y cada par de palabras seguidas pegadas: "party box" vale por "partybox" y al revés.
+  const conPegadas = lista => [...lista, ...lista.slice(1).map((w, i) => lista[i] + w)];
+  const esDelColor = (c, enTitulo) => enTitulo.has(c) || (COLOR_EN_CASTELLANO[c] || []).some(e => enTitulo.has(e));
+  const alias = ALIAS_DE_COLOR.filter(a => a.si.test(sinAcentos(color)));
+  const lista = Array.isArray(resultados) ? resultados.filter(Boolean) : [];
+  // Lo más completo que diga alguna de las direcciones de cada producto.
+  const dichoDe = new Map();
+  for (const r of lista) {
+    const producto = productoDePagina(r.pagina), texto = textoDePagina(r.pagina);
+    if (producto && texto.length > (dichoDe.get(producto) || '').length) dichoDe.set(producto, texto);
+  }
   const vistas = new Set(), out = [];
-  for (const r of Array.isArray(resultados) ? resultados : []) {
+  for (const r of lista) {
+    const tituloLimpio = sinAcentos(r.title);
+    // Una página que compara dos equipos ("X vs Y") muestra los dos: no sirve de foto de ninguno.
+    if (/\bvs\.?\s/.test(tituloLimpio)) continue;
+    const listado = esPaginaDeListado(r.pagina);
+    const dePagina = dichoDe.get(productoDePagina(r.pagina)) || textoDePagina(r.pagina);
     const palabras = palabrasDe(r.title);
-    const enTitulo = new Set(palabras);
-    if (!esElModelo(enTitulo)) continue;
-    // "Pro" o "Max" detrás del chip ("A18 Pro", "M4 Max") es el nombre del chip, no otra variante.
-    const variantesDelTitulo = palabras.filter((w, i) => VARIANTES.includes(w) && !/^[am]\d{1,2}$/.test(palabras[i - 1] || ''));
-    if (!suelto && variantesDelTitulo.some(v => !pedidas.includes(v))) continue;
-    // "16e", "s25fe": el número pedido seguido de letras es otro modelo.
-    if (!suelto && pedidas.some(w => /^[a-z]?\d+$/.test(w) && palabras.some(t => t !== w && new RegExp(`^${w}[a-z]{1,2}$`).test(t)))) continue;
-    if (!buscaAccesorio && ES_PARA_OTRO.test(sinAcentos(r.title))) continue;
+    const enTitulo = new Set([...conPegadas(palabras), ...conPegadas(palabrasDe(dePagina))]);
+    let nombraElColor = !listado && colores.length > 0 && (colores.every(c => esDelColor(c, enTitulo)) || alias.some(a => a.vale.some(w => enTitulo.has(w))));
+    let aproximada = false;
+    if (notebook) {
+      if (ES_PARA_OTRO.test(tituloLimpio) || esParaElEquipo(tituloLimpio, notebook.marca) || ES_PAQUETE.test(tituloLimpio)) continue;
+      const como = esLaNotebook(notebook, `${r.title} ${dePagina}`);
+      if (!como) continue;
+      aproximada = como === 'parecida';
+      const nombraOtro = COLORES_BASICOS.some(c => enTitulo.has(c) && !colores.some(p => p === c || (COLOR_EN_CASTELLANO[p] || []).includes(c)));
+      nombraElColor = !listado && (nombraElColor || !nombraOtro);
+    } else if (!modelos.some(m => m.esDe(tituloLimpio, palabras, enTitulo))) continue;
     const foto = fotoDeTienda(r.thumbnail || r.image);
     if (!foto || vistas.has(foto.url)) continue;
     vistas.add(foto.url);
-    const nombraElColor = colores.length > 0 && colores.every(c => enTitulo.has(c) || (COLOR_EN_CASTELLANO[c] || []).some(e => enTitulo.has(e)));
-    out.push({ url: foto.url, thumb: miniaturaDe(foto), ancho: 0, alto: 0, fuente: foto.tienda, titulo: String(r.title || '').slice(0, 120), color: nombraElColor });
+    out.push({ url: foto.url, thumb: miniaturaDe(foto), ancho: 0, alto: 0, fuente: foto.tienda, titulo: String(r.title || '').slice(0, 120), color: nombraElColor, ...(aproximada ? { aproximada: true } : {}), ...(listado ? { listado: true } : {}) });
   }
-  // Primero las que nombran el color pedido; dentro de cada grupo, el orden de la búsqueda.
-  return out.sort((a, b) => b.color - a.color).slice(0, max);
+  // Primero las de la página de un producto, las que son seguro del equipo y las que nombran
+  // el color pedido; dentro de cada grupo, el orden de la búsqueda.
+  const orden = c => (c.listado ? 4 : 0) + (c.aproximada ? 2 : 0) + (c.color ? 0 : 1);
+  return out.sort((a, b) => orden(a) - orden(b)).slice(0, max);
 }
 
-// Con cuántas fotos del modelo no hace falta seguir preguntando en otras fuentes.
+/**
+ * Cómo se reconoce en un título el modelo que nombra `base` (el título de la IA o el
+ * nombre de la lista, ya limpio): devuelve `{ esDe(tituloLimpio, palabras, enTitulo) }`, o
+ * null si `base` no dice nada. `palabras` son las del título, en orden; `enTitulo`, las
+ * del título y las de la dirección de su página, que solo sirven para encontrar.
+ */
+function reglasDelModelo(base, colores, esAccesorio) {
+  const enMinuscula = sinAcentos(base);
+  const buscaAccesorio = esAccesorio || (ES_RELOJ.test(enMinuscula) ? PIDE_ACCESORIO_DE_RELOJ : PIDE_ACCESORIO).test(enMinuscula);
+  const suelto = buscaAccesorio || /watch|parlante|speaker/i.test(base);
+  const pidePaquete = ES_PAQUETE.test(enMinuscula);
+  const pedidas = [...new Set(palabrasDe(base))].filter(w => w !== 'apple' && !/^\d+(gb|tb|mm)$/.test(w) && !/^[45]g$/.test(w) && !colores.includes(w) && !(suelto && esPalabraDeColor(w)));
+  if (!pedidas.length) return null;
+  const conNumero = pedidas.filter(w => /\d/.test(w));
+  const deVariante = pedidas.filter(w => VARIANTES.includes(w));
+  const resto = pedidas.filter(w => !/\d/.test(w) && !VARIANTES.includes(w));
+  // De las palabras sin número puede faltar alguna, según cuántas son: la marca o una de
+  // relleno ("galaxy", "the", "bivolt"), nunca la que nombra al modelo. "JBL Party Box 710"
+  // no es el "JBL Party Box Ultimate", aunque solo le falte una palabra.
+  const puedenFaltar = resto.length <= 2 ? 0 : resto.length <= 4 ? 1 : 2;
+  const faltanBien = enTitulo => { const faltan = resto.filter(w => !enTitulo.has(w)); return faltan.length <= puedenFaltar && faltan.every(w => w === resto[0] || DE_RELLENO.has(w)); };
+  const esElModelo = enTitulo => suelto
+    ? (buscaAccesorio || pedidas.filter(w => /^\d+$/.test(w)).every(w => enTitulo.has(w))) && pedidas.filter(w => enTitulo.has(w)).length >= Math.max(1, Math.ceil(pedidas.length / 2))
+    : conNumero.every(w => enTitulo.has(w)) && deVariante.every(w => enTitulo.has(w)) && faltanBien(enTitulo);
+  return {
+    esDe(tituloLimpio, palabras, enTitulo) {
+      if (!buscaAccesorio && (ES_PARA_OTRO.test(tituloLimpio) || esParaElEquipo(tituloLimpio, resto[0]))) return false;
+      if (!pidePaquete && ES_PAQUETE.test(tituloLimpio)) return false;
+      // Dos palabras pedidas que el título trae pegadas ("partybox") valen por las dos.
+      const con = new Set(enTitulo);
+      for (let i = 0; i + 1 < pedidas.length; i++) if (con.has(pedidas[i] + pedidas[i + 1])) { con.add(pedidas[i]); con.add(pedidas[i + 1]); }
+      if (!esElModelo(con)) return false;
+      if (suelto) return true;
+      // "Pro" o "Max" detrás del chip ("A18 Pro", "M4 Max") es el nombre del chip, no otra variante.
+      const variantesDelTitulo = palabras.filter((w, i) => VARIANTES.includes(w) && !/^[am]\d{1,2}$/.test(palabras[i - 1] || ''));
+      if (variantesDelTitulo.some(v => !pedidas.includes(v))) return false;
+      // "16e", "s25fe": el número pedido seguido de letras es otro modelo.
+      if (pedidas.some(w => /^[a-z]?\d+$/.test(w) && palabras.some(p => p !== w && !esMedida(p) && new RegExp(`^${w}[a-z]{1,2}$`).test(p)))) return false;
+      return !ES_FUNDA.test(tituloLimpio.replace(ESTUCHE_PROPIO, ' '));
+    },
+  };
+}
+
+// Con cuántas fotos del modelo no hace falta seguir preguntando: las que el sistema puede
+// elegir solo, o sea del color pedido (si hay) y de la página de un producto.
 const FOTOS_QUE_ALCANZAN = 4;
 
 /**
@@ -292,7 +500,8 @@ const FOTOS_QUE_ALCANZAN = 4;
 export async function candidatosDeFotos(env, { nombre, titulo, color, esAccesorio }) {
   const q = consultaDeFoto({ nombre, titulo, color });
   const opciones = { nombre, titulo, color, esAccesorio };
-  const propio = await buscarComoEcommodo(q, { alcanza: lista => candidatasDeResultados(lista, opciones).length >= FOTOS_QUE_ALCANZAN });
+  const sirven = lista => candidatasDeResultados(lista, { ...opciones, max: 99 }).filter(c => !c.listado && (c.color || !color)).length;
+  const propio = await buscarComoEcommodo(q, { alcanza: lista => sirven(lista) >= FOTOS_QUE_ALCANZAN });
   const fuentes = { ...propio.fuentes };
   let candidatos = candidatasDeResultados(propio.resultados, opciones), motor = 'ecommodo';
   if (!candidatos.length && env.SERPAPI_KEY) {

@@ -4,7 +4,7 @@ import {
   idDeItemLista, idViejoDeItemLista, migrarIdsDeLista, palabrasDeItem, gruposDuplicados,
   precioUnificado, ofertaMasBarata, ofertaMejorEscrita, unificarGrupos,
 } from '../src/shared/duplicados.js';
-import { fondoBlanco, huellaDeFoto, distanciaDeHuellas, elegirFotos, cajaDeFoto, ajusteDeMiniatura } from '../src/shared/calidad-foto.js';
+import { fondoBlanco, piezasDeFoto, esInfografia, huellaDeFoto, distanciaDeHuellas, elegirFotos, cajaDeFoto, ajusteDeMiniatura } from '../src/shared/calidad-foto.js';
 
 const oferta = (origen, producto, gb, color, precioUSD, condicion = '') => {
   const it = { producto, gb, color, condicion };
@@ -191,6 +191,42 @@ test('el fondo blanco se mide en el borde de la imagen', () => {
   assert.ok(fondoBlanco(imagen(32, (x, y) => (y < 8 ? BLANCO : [120, 100, 80])), 32, 32) < 0.5);
   // El blanco de un JPG no es 255 parejo.
   assert.equal(fondoBlanco(imagen(32, () => [244, 246, 243]), 32, 32), 1);
+  // Recortada al ras: el producto toca los cuatro lados y el borde casi no tiene blanco,
+  // pero las esquinas sí (las puntas redondeadas de un equipo). Vale como fondo blanco.
+  const alRas = imagen(32, (x, y) => (Math.hypot(Math.min(x, 31 - x), Math.min(y, 31 - y)) < 5 ? BLANCO : NEGRO));
+  assert.ok(fondoBlanco(alRas, 32, 32) >= 0.9, String(fondoBlanco(alRas, 32, 32)));
+  // Una publicidad o una foto de uso llena el cuadro con otra cosa: ni el borde ni las esquinas.
+  assert.ok(fondoBlanco(imagen(32, (x, y) => (x < 4 && y < 4 ? BLANCO : [150, 90, 60])), 32, 32) < 0.5, 'una sola esquina blanca no alcanza');
+  // El frente y el dorso de un teléfono, recortados al ras: tocan arriba, abajo y a la
+  // derecha, con dos esquinas tapadas. El blanco asoma en los cuatro lados (el costado, el
+  // hueco entre los dos, una muesca): es fondo blanco.
+  const frenteYDorso = imagen(64, (x, y) => (x >= 6 && !(x >= 30 && x < 36) && !(x === 63 && y >= 20 && y < 24) ? NEGRO : BLANCO));
+  assert.ok(fondoBlanco(frenteYDorso, 64, 64) >= 0.9, String(fondoBlanco(frenteYDorso, 64, 64)));
+  // Lo mismo sin blanco abajo es una foto con una franja blanca, no un producto recortado.
+  assert.ok(fondoBlanco(imagen(64, (x, y) => (y < 60 && (x < 6 || (x >= 30 && x < 36)) ? BLANCO : NEGRO)), 64, 64) < 0.5);
+  assert.equal(fondoBlanco(new Uint8ClampedArray(0), 0, 0), 0);
+});
+
+test('una infografía son muchas piezas sueltas; la foto de un producto, una o unas pocas', () => {
+  assert.deepEqual(piezasDeFoto(centro(64, NEGRO), 64, 64), { piezas: 1, principales: 1 });
+  // El frente y el dorso de un teléfono y su lápiz: tres piezas, y dos se llevan casi todo.
+  const telefono = piezasDeFoto(imagen(64, (x, y) => (y > 8 && y < 56 && ((x > 6 && x < 28) || (x > 34 && x < 56) || (x > 59 && x < 62)) ? NEGRO : BLANCO)), 64, 64);
+  assert.equal(telefono.piezas, 3);
+  assert.ok(telefono.principales > 0.9);
+  assert.equal(esInfografia(telefono), false);
+  // Un cartel con títulos, renglones e íconos: dieciséis manchones.
+  const cartel = piezasDeFoto(imagen(64, (x, y) => (x % 16 >= 5 && x % 16 < 11 && y % 16 >= 5 && y % 16 < 11 ? NEGRO : BLANCO)), 64, 64);
+  assert.equal(cartel.piezas, 16);
+  assert.equal(esInfografia(cartel), true);
+  // "Qué hay en la caja": cinco cosas parecidas, ninguna es la principal.
+  const caja = piezasDeFoto(imagen(64, (x, y) => (y > 24 && y < 40 && x % 13 >= 2 && x % 13 < 10 && x < 65 ? NEGRO : BLANCO)), 64, 64);
+  assert.equal(caja.piezas, 5);
+  assert.equal(esInfografia(caja), true);
+  // Un punto suelto no es una pieza, y sin nada que no sea blanco no hay ninguna.
+  assert.equal(piezasDeFoto(imagen(64, (x, y) => ((x === 3 && y === 3) || (x > 20 && x < 44 && y > 20 && y < 44) ? NEGRO : BLANCO)), 64, 64).piezas, 1);
+  assert.deepEqual(piezasDeFoto(imagen(32, () => BLANCO), 32, 32), { piezas: 0, principales: 0 });
+  assert.equal(esInfografia(piezasDeFoto(imagen(32, () => [90, 140, 200]), 32, 32)), false);
+  assert.equal(esInfografia(), false);
 });
 
 test('dos fotos iguales dan la misma huella y dos distintas, no', () => {
@@ -220,6 +256,21 @@ test('se eligen las de fondo blanco y más resolución, sin repetir', () => {
   const muchas = Array.from({ length: 9 }, (_, i) => ({ url: 'f' + i, ancho: 1500, alto: 1500, blanco: 1, huella: '0'.repeat(i * 7) + '1'.repeat(7) + '0'.repeat(57 - i * 7) }));
   assert.equal(elegirFotos(muchas, { max: 5 }).filter(c => c.elegida).length, 5);
   assert.deepEqual(elegirFotos(null), []);
+  // Una infografía de fondo blanco no se elige sola, y el canto de una notebook sirve pero
+  // no de foto principal: va después de las que muestran el equipo.
+  const otras = elegirFotos([
+    { url: 'canto', ancho: 2000, alto: 424, blanco: 1, huella: h(3) },
+    { url: 'cartel', ancho: 1500, alto: 1500, blanco: 1, infografia: true, huella: h(0xf0f0) },
+    { url: 'frente', ancho: 1200, alto: 900, blanco: 1, huella: h(0xffffff) },
+  ]);
+  assert.deepEqual(otras.map(c => [c.url, c.elegida, c.nota]), [['frente', true, ''], ['canto', true, ''], ['cartel', false, 'infografía']]);
+  // El equipo en todos sus colores con un título encima: son varias piezas. Se elige, pero
+  // la foto principal es la del equipo solo, aunque tenga menos resolución.
+  const colores = elegirFotos([
+    { url: 'todos-los-colores', ancho: 1500, alto: 1500, blanco: 1, piezas: 8, huella: h(5) },
+    { url: 'el-equipo', ancho: 1200, alto: 1200, blanco: 1, piezas: 2, huella: h(0xfff000) },
+  ]);
+  assert.deepEqual(colores.map(c => [c.url, c.elegida]), [['el-equipo', true], ['todos-los-colores', true]]);
 });
 
 // ── La ficha de un producto y la IA que la escribe ──

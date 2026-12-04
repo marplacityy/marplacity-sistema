@@ -14,8 +14,9 @@
  *      Ecommodo, la búsqueda sale del título que armó la IA ("Apple iPhone 16 128GB
  *      Black"), que es como lo titula una tienda; por eso la IA va primero. Todavía no
  *      baja nada;
- *   3. mide cada candidata en el navegador y marca las mejores: fondo blanco, la mayor
- *      resolución y sin repetir (`shared/calidad-foto.js`), hasta 5 por producto;
+ *   3. mide cada candidata en el navegador y marca las mejores: fondo blanco, que no sea
+ *      una infografía, la mayor resolución y sin repetir (`shared/calidad-foto.js`),
+ *      hasta 5 por producto;
  *   4. muestra todo junto para revisar: fotos, título, descripción, categoría, precio y
  *      etiquetas de cada producto se pueden corregir antes de confirmar;
  *   5. recién al confirmar baja las fotos elegidas a Firebase Storage (`/fotos/traer`),
@@ -29,7 +30,7 @@
  * más": ahí suma hasta completar las de siempre, sin repetir las que ya tiene.
  */
 import { on } from '../../shared/seguridad.js';
-import { elegirFotos, fondoBlanco, huellaDeFoto, distanciaDeHuellas, LADO_MEDICION, FOTOS_POR_PRODUCTO } from '../../shared/calidad-foto.js';
+import { elegirFotos, fondoBlanco, piezasDeFoto, esInfografia, huellaDeFoto, distanciaDeHuellas, LADO_MEDICION, FOTOS_POR_PRODUCTO } from '../../shared/calidad-foto.js';
 import { SISTEMA_MEJORAR, MAX_PRODUCTOS_POR_PEDIDO, productosParaMejorar, categoriasParaMejorar, mensajeParaMejorar, limpiarMejoras, jsonDeTexto, etiquetasBase } from '../../shared/mejorar-producto.js';
 import { configuracion } from '../core/config-publica.js';
 import { contextoApp } from '../core/estado.js';
@@ -86,7 +87,7 @@ function cargarImagen(url, conCors) {
   });
 }
 
-/** Cuánto del borde de una imagen ya cargada es blanco, y su huella. */
+/** De una imagen ya cargada: si es de fondo blanco, si es una infografía y su huella. */
 function medirPixeles(imagen, ancho, alto) {
   const lienzo = document.createElement('canvas');
   lienzo.width = lienzo.height = LADO_MEDICION;
@@ -95,7 +96,8 @@ function medirPixeles(imagen, ancho, alto) {
   ctx.fillRect(0, 0, LADO_MEDICION, LADO_MEDICION);
   ctx.drawImage(imagen, 0, 0, LADO_MEDICION, LADO_MEDICION);
   const { data } = ctx.getImageData(0, 0, LADO_MEDICION, LADO_MEDICION);
-  return { ancho, alto, blanco: fondoBlanco(data, LADO_MEDICION, LADO_MEDICION), huella: huellaDeFoto(data, LADO_MEDICION, LADO_MEDICION) };
+  const partes = piezasDeFoto(data, LADO_MEDICION, LADO_MEDICION);
+  return { ancho, alto, blanco: fondoBlanco(data, LADO_MEDICION, LADO_MEDICION), piezas: partes.piezas, infografia: esInfografia(partes), huella: huellaDeFoto(data, LADO_MEDICION, LADO_MEDICION) };
 }
 
 /**
@@ -166,21 +168,34 @@ async function candidatasDe(p, titulo, { yaTiene = [], max = FOTOS_POR_PRODUCTO 
   const crudas = (Array.isArray(d.candidatos) ? d.candidatos : []).filter(x => x && /^(https:|data:image\/)/.test(String(x.url || ''))).slice(0, MAX_CANDIDATAS);
   const medidas = (await Promise.all(crudas.map(async x => {
     const m = await medirFoto(x.url);
-    return m && { url: x.url, fuente: String(x.fuente || ''), deOtroColor: !!p.color && x.color === false, ...m };
+    return m && { url: x.url, fuente: String(x.fuente || ''), deOtroColor: !!p.color && x.color === false, deListado: !!x.listado, aproximada: !!x.aproximada, ...m };
   }))).filter(Boolean);
-  // Con color cargado solo se eligen solas las fotos cuyo título nombra ese color: mostrar
-  // un teléfono azul con el cartel "Red" es peor que no mostrar nada. Las demás quedan a
-  // la vista, sin marcar.
+  // Con color cargado solo se eligen solas las fotos cuya página nombra ese color: mostrar
+  // un teléfono azul con el cartel "Red" es peor que no mostrar nada. Tampoco las que
+  // salen de un listado, que pueden ser de cualquiera de los productos de esa página. Las
+  // demás quedan a la vista, sin marcar.
   const repetida = c => !!c.huella && yaTiene.some(h => distanciaDeHuellas(h, c.huella) <= 4);
+  const dudosa = c => c.deListado || c.deOtroColor;
   const nuevas = medidas.filter(c => !repetida(c));
   return {
     candidatas: [
-      ...elegirFotos(nuevas.filter(c => !c.deOtroColor), { max }),
-      ...elegirFotos(nuevas.filter(c => c.deOtroColor)).map(c => ({ ...c, elegida: false, nota: c.nota || 'color sin confirmar' })),
+      ...elegirFotos(nuevas.filter(c => !dudosa(c)), { max }),
+      ...elegirFotos(nuevas.filter(dudosa)).map(c => ({ ...c, elegida: false, nota: c.nota || (c.deListado ? 'de un listado' : 'color sin confirmar') })),
       ...medidas.filter(repetida).map(c => ({ ...c, elegida: false, nota: 'ya la tiene' })),
     ],
     detalle: detalleDeFuentes(d.fuentes),
   };
+}
+
+/**
+ * Las candidatas de UN producto, para el botón de búsqueda de su ficha: la misma búsqueda
+ * y las mismas medidas que la ventana grande. Si ya tiene fotos, no vuelve a marcar las
+ * que son iguales a esas y completa hasta las de siempre.
+ */
+async function candidatasParaLaFicha(p, titulo) {
+  const propias = contextoApp.FOTOS[contextoApp.claveFotoDe(p)] || [];
+  const opciones = propias.length ? { yaTiene: await huellasDeGuardadas(propias), max: Math.max(0, FOTOS_POR_PRODUCTO - propias.length) } : {};
+  return candidatasDe(p, titulo, opciones);
 }
 
 /**
@@ -229,11 +244,15 @@ function fotosHTML(x, i) {
   if (f.error) return `${antes}<div class="ff-nota mal">No pude buscar: ${esc(f.error)}</div>`;
   if (!f.candidatas.length && f.yaTiene) return `${antes}<div class="ff-nota">No encontré otras fotos de este modelo.</div>`;
   if (!f.candidatas.length) return `<div class="ff-nota mal">No encontré fotos de este modelo en Amazon, MercadoLibre ni BestBuy. Después se pueden subir o pegar el link desde la ficha del producto.${f.detalle ? `<span class="ff-fuentes">${esc(f.detalle)}</span>` : ''}</div>`;
-  return `${antes}<div class="cat-cands ff-cands">${f.candidatas.map((c, j) => `
+  // Una notebook cuyo código no aparece en las tiendas: se eligió por marca, procesador y
+  // pantalla. Casi seguro es la misma línea, pero hay que mirarla.
+  const parecidas = f.candidatas.some(c => c.elegida && c.aproximada)
+    ? '<div class="ff-nota mal">No encontré este código exacto en las tiendas: las marcadas son de la misma marca, procesador y pantalla. Miralas antes de cargar.</div>' : '';
+  return `${antes}${parecidas}<div class="cat-cands ff-cands">${f.candidatas.map((c, j) => `
     <label class="cat-cand${c.elegida ? ' on' : ''}">
       <input type="checkbox" ${c.elegida ? 'checked' : ''} ${on('change', 'ffFoto', i, j, '$checked')}>
       <img src="${esc(c.url)}" loading="lazy" alt="" referrerpolicy="no-referrer">
-      <div class="d">${c.ancho ? `${c.ancho}×${c.alto}` : ''}${c.nota ? ` · <span class="aviso">${esc(c.nota)}</span>` : c.blanco != null ? ' · fondo blanco' : ''}${c.fuente ? `<span class="tienda">${esc(c.fuente)}</span>` : ''}</div>
+      <div class="d">${c.ancho ? `${c.ancho}×${c.alto}` : ''}${c.nota ? ` · <span class="aviso">${esc(c.nota)}</span>` : c.blanco != null ? ' · fondo blanco' : ''}${c.fuente ? `<span class="tienda">${esc(c.fuente)}${c.aproximada ? ' · parecida' : ''}</span>` : ''}</div>
     </label>`).join('')}</div>`;
 }
 
@@ -423,6 +442,7 @@ function linea(texto, estado) {
 }
 
 export function inicializarFotosFaltantes() {
+  contextoApp.candidatasParaLaFicha = candidatasParaLaFicha;   // la usa la ficha del producto (modulos/catalogo.js)
   /** Qué dice el botón de buscar, según lo que haya para trabajar y si se pidió buscarles más a los que ya tienen. */
   function etiquetaDeBuscar() {
     const todos = objetivo();

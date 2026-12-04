@@ -762,3 +762,39 @@ test('el valor de permutas se carga en la base de conocimiento del bot', async (
   expect(await page.evaluate(() => window.__datosPrueba.leer('conocimiento/usuario-prueba').valorPermutas)).toBe('iPhone 13: 220\niPhone 13 Pro: 300');
   expect(errores).toEqual([]);
 });
+
+test('buscar fotos desde la ficha mide cada candidata: marca la de fondo blanco y deja la publicidad sin marcar', async ({ page }) => {
+  const errores = await preparar(page);
+  await entrar(page);
+  await page.evaluate(async () => {
+    const d = window.__datosPrueba;
+    await d.cargar('config/usuario-prueba', { ...d.leer('config/usuario-prueba'), catalogoIncluidos: ['consig_consig-1'], catalogoIdsV2: true, catalogoMeta: { 'consig_consig-1': { titulo: 'Apple iPhone 14 128GB' } } });
+    await d.cargar('catalogo/publico', { productos: [] });
+  });
+  // Tres candidatas: el equipo recortado al ras (toca los bordes, esquinas blancas), una
+  // publicidad que llena el cuadro, y el equipo con margen blanco.
+  const [alRas, publicidad, conMargen] = await page.evaluate(() => {
+    const dibujar = pintar => { const c = document.createElement('canvas'); c.width = c.height = 600; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 600, 600); pintar(x); return c.toDataURL('image/png'); };
+    return [
+      dibujar(x => { x.fillStyle = '#111'; x.beginPath(); x.roundRect(0, 0, 600, 600, 150); x.fill(); x.fillStyle = '#d33'; x.fillRect(250, 100, 100, 100); }),
+      dibujar(x => { x.fillStyle = '#964'; x.fillRect(0, 0, 600, 600); x.fillStyle = '#3bb'; x.fillRect(0, 300, 600, 300); }),
+      dibujar(x => { x.fillStyle = '#246'; x.fillRect(180, 60, 240, 480); }),
+    ];
+  });
+  const pedidos = [];
+  await page.route('**/fotos/buscar', route => { pedidos.push(route.request().postDataJSON()); return route.fulfill({ json: { consulta: 'x', fuentes: { bing: 3 }, candidatos: [publicidad, alRas, conMargen].map(url => ({ url, fuente: 'Amazon' })) } }); });
+  await ir(page, 'catalogo');
+  await page.evaluate(() => window.abrirFichaCatalogo('consig_consig-1'));
+  await expect(page.locator('#btn-cat-buscar-fotos')).toHaveText('🔎 Buscar fotos');
+  await page.locator('#btn-cat-buscar-fotos').click();
+  await expect(page.locator('#cat-panel-cuerpo .cat-cand')).toHaveCount(3);
+  // La búsqueda sale del título del producto.
+  expect(pedidos[0]).toMatchObject({ nombre: 'iPhone 14', titulo: 'Apple iPhone 14 128GB' });
+  // Las dos de fondo blanco quedan marcadas —la recortada al ras también—; la publicidad, no.
+  await expect(page.locator('#cat-panel-cuerpo .cat-cand.on')).toHaveCount(2);
+  const sinMarcar = page.locator('#cat-panel-cuerpo .cat-cand:not(.on)');
+  await expect(sinMarcar).toHaveCount(1);
+  await expect(sinMarcar.locator('.d')).toContainText('otro fondo');
+  await expect(page.locator('#btn-cat-traer')).toContainText('2');
+  expect(errores).toEqual([]);
+});

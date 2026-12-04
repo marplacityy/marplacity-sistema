@@ -662,7 +662,7 @@ export function renderFichaCatalogo() {
         <b>📷 Subir fotos</b>Tocá acá para elegirlas en tu PC o celular, o arrastralas hasta este recuadro. JPG, PNG o WebP; se achican solas.
       </div>
       <div class="cat-foto-acciones">
-        <button class="btn-secondary" id="btn-cat-buscar-fotos" ${on('click', 'buscarFotosProducto', p.id)}>🛒 Buscar en Amazon</button>
+        <button class="btn-secondary" id="btn-cat-buscar-fotos" title="Busca en Amazon, MercadoLibre y BestBuy, y marca solas las de fondo blanco y mejor resolución" ${on('click', 'buscarFotosProducto', p.id)}>🔎 Buscar fotos</button>
         <button class="btn-secondary" id="btn-cat-guardadas" title="Las fotos que ya subiste: te propone las de este mismo modelo y color, o las buscás a mano" ${on('click', 'abrirFotosGuardadas', p.id)}>🖼️ Elegir de las guardadas${guardadasIguales ? ` (${guardadasIguales})` : ''}</button>
         <span style="font-size:11.5px;color:var(--text3);align-self:center;">Te muestra lo que encuentra y elegís cuáles quedan. Archivo: <code>${esc(clave)}.jpg</code></span>
       </div>
@@ -788,16 +788,16 @@ function proveedoresHTML(p) {
 /** Las fotos encontradas en internet para elegir: miniatura, tamaño, fuente y una casilla. */
 function candidatasHTML(p) {
   const c = contextoApp.catCandidatos;
-  if (!c.lista.length) return '<div class="proveedor-alerta alerta-atencion" style="margin-top:10px;">No encontré fotos grandes que coincidan con el modelo. Probá subiendo una.</div>';
+  if (!c.lista.length) return `<div class="proveedor-alerta alerta-atencion" style="margin-top:10px;">No encontré fotos de este modelo en Amazon, MercadoLibre ni BestBuy. Probá subiendo una o pegando el link.${c.detalle ? `<div style="font-size:11px;opacity:.8;margin-top:4px;">${esc(c.detalle)}</div>` : ''}</div>`;
   const elegidas = c.lista.filter(x => x.elegida).length;
   return `<div class="cat-cands-cab">
-      <b>${c.lista.length} foto${c.lista.length === 1 ? '' : 's'} encontrada${c.lista.length === 1 ? '' : 's'}</b> para "${esc(c.consulta)}" · marcá las que quieras (las más grandes primero)
+      <b>${c.lista.length} foto${c.lista.length === 1 ? '' : 's'} encontrada${c.lista.length === 1 ? '' : 's'}</b> para "${esc(c.consulta)}" · ya vienen marcadas las de fondo blanco y mejor resolución; cambiá lo que quieras
     </div>
     <div class="cat-cands">${c.lista.map((x, i) => `
       <label class="cat-cand${x.elegida ? ' on' : ''}">
         <input type="checkbox" ${x.elegida ? 'checked' : ''} ${on('change', 'elegirCandidata', i, '$checked')}>
         <img src="${esc(x.thumb || x.url)}" loading="lazy" alt="" referrerpolicy="no-referrer" ${on('error', 'quitarImagen', '$this')}>
-        <div class="d">${x.ancho ? `${x.ancho}×${x.alto}` : 'Amazon'}${x.fuente && x.fuente !== 'Amazon' ? ` · ${esc(x.fuente)}` : ''}${x.color ? '' : ' · <span style="color:#854F0B;">otro color?</span>'}</div>
+        <div class="d">${x.ancho ? `${x.ancho}×${x.alto}` : ''}${x.nota ? ` · <span style="color:#854F0B;">${esc(x.nota)}</span>` : ''}${x.fuente ? ` · ${esc(x.fuente)}` : ''}</div>
       </label>`).join('')}</div>
     <div class="cat-foto-acciones">
       <button class="btn-add" id="btn-cat-traer" style="width:auto;padding:8px 14px;font-size:13px;" ${on('click', 'guardarFotosElegidas', p.id)} ${elegidas ? '' : 'disabled'}>⬇️ Guardar ${elegidas || ''} elegida${elegidas === 1 ? '' : 's'}</button>
@@ -1692,18 +1692,18 @@ export function inicializarCatalogo() {
     const p = catalogoCandidatos().find(x => x.id === id);
     if (!p) return;
     const btn = document.getElementById('btn-cat-buscar-fotos');
-    if (btn) { btn.disabled = true; btn.textContent = 'Buscando en Amazon y Google…'; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Buscando en Amazon, MercadoLibre y BestBuy…'; }
     try {
-      const r = await fetch(urlTiendaRemota() + '/fotos/buscar', {
-        method: 'POST',
-        headers: await workerHeaders(),
-        body: JSON.stringify({ nombre: p.nombre, gb: p.gb, color: p.color, tipo: p.tipo })
-      });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(r.status === 404 ? 'el servicio tienda todavía no tiene la búsqueda (falta el deploy)' : d.error || `el Worker respondió ${r.status}`);
-      const lista = (d.candidatos || []).map((x, i) => ({ ...x, elegida: i < 2 && x.color }));
-      contextoApp.catCandidatos = { id, consulta: d.consulta || p.nombre, lista };
-      if (!lista.length) showToast('No encontré fotos grandes que coincidan', true);
+      // La misma búsqueda de "Buscar fotos que faltan": sale del título del producto, y cada
+      // candidata se mide (fondo blanco, resolución, repetidas) antes de marcarla. Hasta el
+      // 24/11/2026 este botón marcaba las dos primeras sin mirarlas, y así entraron
+      // publicidades como foto principal.
+      const meta = (contextoApp.cfg.catalogoMeta || {})[id] || {};
+      const r = await contextoApp.candidatasParaLaFicha(p, meta.titulo || '');
+      const lista = r.candidatas.map(c => ({ url: c.url, thumb: c.url, ancho: c.ancho, alto: c.alto, fuente: c.fuente, elegida: !!c.elegida, nota: c.nota || (c.aproximada ? 'parecida: revisala' : '') }));
+      contextoApp.catGuardadas = null;
+      contextoApp.catCandidatos = { id, consulta: meta.titulo || [p.nombre, p.color].filter(Boolean).join(' '), lista, detalle: r.detalle || '' };
+      if (!lista.length) showToast('No encontré fotos de este modelo', true);
     } catch (e) {
       showToast('No pude buscar: ' + e.message, true);
       setSyncDot('error');

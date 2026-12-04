@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { itemsDeListaEcommodo, parseProductsDeterministic } from '../src/shared/lista-ecommodo.js';
 import { resultadosDeDuckDuckGo, resultadosDeBing, fotoDeTienda, primerAsin, fotosDePaginaAmazon } from '../server/services/tienda/fotos-ecommodo.js';
-import { elegirImagenes, nombreParaAmazon, consultaDeFoto, candidatasDeResultados } from '../server/services/tienda/fotos.js';
+import { elegirImagenes, nombreParaAmazon, consultaDeFoto, candidatasDeResultados, fichaDeNotebook, textoDePagina, esPaginaDeListado, productoDePagina } from '../server/services/tienda/fotos.js';
 
 test('el lector de Ecommodo lee una lista de WhatsApp sin IA', () => {
   const items = itemsDeListaEcommodo(`🍎 IPHONE SELLADOS 🍎
@@ -59,7 +59,8 @@ test('de Bing y de DuckDuckGo solo sirven las fotos de las tres tiendas, cada un
     <a class="iusc"${m({ murl: 'https://m.media-amazon.com/images/I/71aaa._AC_SL1500_.jpg', t: 'la misma, en otro tamaño' })}>
     <a class="iusc" m="{roto"></li></ul>`;
   assert.deepEqual(resultadosDeBing(html), [
-    { title: 'Apple iPhone 17 (256 GB) - Black : Amazon.sg', thumbnail: 'https://m.media-amazon.com/images/I/71aaa.jpg', tienda: 'Amazon' },
+    // Con la página donde está publicada, cuando el buscador la dice.
+    { title: 'Apple iPhone 17 (256 GB) - Black : Amazon.sg', thumbnail: 'https://m.media-amazon.com/images/I/71aaa.jpg', tienda: 'Amazon', pagina: 'https://www.amazon.sg/dp/B0X' },
     { title: 'Apple iPhone 17 256 GB Negro | MercadoLibre', thumbnail: 'https://http2.mlstatic.com/D_NQ_NP_2X_661227-MLA95351616131_102025-F.webp', tienda: 'MercadoLibre' },
     { title: 'Apple iPhone 17 256GB "Black" & more - Best Buy', thumbnail: 'https://pisces.bbystatic.com/image2/BestBuy_US/images/products/abc-123.jpg;maxHeight=2000;maxWidth=2000', tienda: 'BestBuy' },
   ]);
@@ -67,12 +68,14 @@ test('de Bing y de DuckDuckGo solo sirven las fotos de las tres tiendas, cada un
   assert.deepEqual(resultadosDeBing(null), []);
 
   const r = resultadosDeDuckDuckGo({ results: [
-    { image: 'https://m.media-amazon.com/images/I/a.jpg', title: 'Apple iPhone 16 Black', width: 1500, height: 1500 },
+    { image: 'https://m.media-amazon.com/images/I/a.jpg', title: 'Apple iPhone 16 Black', width: 1500, height: 1500, url: 'https://www.amazon.com/Apple-iPhone-16/dp/B0Y' },
     { image: 'https://tienda-x.com/b.jpg', title: 'iPhone 16', width: 1500, height: 1500 },
     { image: 'https://m.media-amazon.com/images/I/c.jpg', title: 'chica', width: 120, height: 120 },
     { image: 'https://m.media-amazon.com/images/I/a.jpg', title: 'repetida', width: 1500, height: 1500 },
   ] });
-  assert.deepEqual(r, [{ title: 'Apple iPhone 16 Black', thumbnail: 'https://m.media-amazon.com/images/I/a.jpg', tienda: 'Amazon' }]);
+  assert.deepEqual(r, [{ title: 'Apple iPhone 16 Black', thumbnail: 'https://m.media-amazon.com/images/I/a.jpg', tienda: 'Amazon', pagina: 'https://www.amazon.com/Apple-iPhone-16/dp/B0Y' }]);
+  // Una dirección que no es de una página web no viaja.
+  assert.equal('pagina' in resultadosDeDuckDuckGo({ results: [{ image: 'https://m.media-amazon.com/images/I/a.jpg', title: 'x', width: 900, height: 900, url: 'javascript:alert(1)' }] })[0], false);
   assert.deepEqual(resultadosDeDuckDuckGo(null), []);
 });
 
@@ -123,6 +126,138 @@ test('las candidatas son del modelo pedido aunque el título venga en castellano
   ], reloj).map(c => c.url), ['https://pisces.bbystatic.com/image2/BestBuy_US/images/products/u4.jpg;maxHeight=2000;maxWidth=2000']);
   // Cuando lo que se busca ES el accesorio, "for iPad" no lo descarta.
   assert.equal(candidatasDeResultados([{ title: 'Apple Magic Keyboard Folio for iPad (A16) - White', ...A('folio') }], { nombre: "Accesorio Magic Keyboard Folio 11'' White (For A16)" }).length, 1);
+});
+
+test('una notebook se reconoce por la familia de su código, o por marca, procesador y pantalla', () => {
+  const A = n => ({ thumbnail: 'https://m.media-amazon.com/images/I/' + n + '.jpg' });
+  // El nombre de la lista es la ficha técnica entera; ninguna tienda la repite.
+  assert.deepEqual(fichaDeNotebook('Acer A14-52M-72FH Intel Core Ultra 7 256V 16GB RAM 14" WUXGA IPS Windows 11'),
+    { marca: 'acer', codigo: 'a1452m72fh', familias: ['a1452m'], pantalla: '14', procesador: ['256v'] });
+  assert.deepEqual(fichaDeNotebook('Lenovo 83JT0047US 2 en 1 Intel Core Ultra 7 256V 16GB RAM 14" 2K Touch Windows 11').familias, ['83jt0047us', '83jt']);
+  assert.deepEqual(fichaDeNotebook('HP 14-HZ0588DX Snapdragon X X1-26-100 8GB RAM 14" 2K OLED Windows 11').procesador, ['x126100']);
+  assert.deepEqual(fichaDeNotebook('Dell 15 DC15250 Intel Core 3 100U 8GB RAM 15.6" Windows 11 Home'), { marca: 'dell', codigo: 'dc15250', familias: ['dc15250'], pantalla: '15.6', procesador: ['100u'] });
+  for (const noEs of ['iPhone 17 Pro Max', 'Samsung S26 Ultra 12+', 'MacBook Air M5 13"', 'JBL Flip 7', '']) assert.equal(fichaDeNotebook(noEs), null, noEs);
+
+  const acer = { nombre: 'Acer A14-52M-72FH Intel Core Ultra 7 256V 16GB RAM 14" WUXGA IPS Windows 11', color: 'Gray' };
+  const r = candidatasDeResultados([
+    { title: 'Acer Aspire 14 AI 14" Laptop Intel Core Ultra 7 256V 16GB', ...A('sin-codigo') },                // misma marca, procesador y pantalla
+    { title: 'Acer Aspire 14 AI A14-52M-59PE, Notebook com Intel Core Ultra 5', ...A('familia') },             // la familia del código: es ese equipo con otra configuración
+    { title: 'Acer Aspire 16 AI 16" Laptop Intel Core Ultra 7 256V 16GB', ...A('otra-pantalla') },
+    { title: 'Lenovo Yoga 14" Intel Core Ultra 7 256V', ...A('otra-marca') },
+    { title: 'Acer Aspire 14 AI (A14-52M-72FH) vs Dell XPS 13 | Laptop vs Laptop', ...A('comparacion') },
+    { title: 'Funda para Acer Aspire 14 A14-52M compatible con 14 pulgadas', ...A('funda') },
+  ], acer);
+  // Primero la que nombra el código; la otra queda marcada como parecida, para revisar.
+  assert.deepEqual(r.map(c => [c.url.split('/').pop(), !!c.aproximada]), [['familia.jpg', false], ['sin-codigo.jpg', true]]);
+  // Los "16GB" de memoria no son una pantalla de 16 pulgadas.
+  const hp = { nombre: 'HP 16-BE0005CL (2 en 1) AMD Ryzen 5 220 8GB RAM 16" 2K Touch Windows 11' };
+  assert.equal(candidatasDeResultados([{ title: 'HP ProBook 4 | AMD Ryzen 5-220 | 16GB RAM | 14-inch', ...A('probook') }], hp).length, 0);
+  assert.equal(candidatasDeResultados([{ title: 'HP OmniBook 5 Flip 16" 2K Touch AMD Ryzen 5 220 8GB', ...A('omnibook') }], hp).length, 1);
+});
+
+test('dos palabras que la tienda escribe pegadas valen igual, y "c/Micrófono" no es parte del modelo', () => {
+  const A = n => ({ thumbnail: 'https://m.media-amazon.com/images/I/' + n + '.jpg' });
+  assert.equal(nombreParaAmazon('JBL Party Box On The Go Essential c/Micrófono'), 'JBL Party Box On The Go Essential');
+  assert.equal(candidatasDeResultados([
+    { title: 'JBL PartyBox On-The-Go Essential - Portable Party Speaker', ...A('pegado') },
+    { title: 'JBL PartyBox Encore Essential 2 Portable Speaker', ...A('otro') },
+  ], { nombre: 'JBL Party Box On The Go Essential c/Micrófono' }).length, 1);
+});
+
+test('lo que el título corta se lee en la dirección de la página: el color, y el código de una notebook', () => {
+  const A = n => ({ thumbnail: 'https://m.media-amazon.com/images/I/' + n + '.jpg' });
+  const ML = n => ({ thumbnail: `https://http2.mlstatic.com/D_NQ_NP_${n}-MLA95351616131_102025-O.webp` });
+  const BB = n => ({ thumbnail: `https://pisces.bbystatic.com/image2/BestBuy_US/images/products/${n}.jpg` });
+  const cual = c => /products\/([\w-]+)\.jpg|\/I\/([\w-]+)\.jpg|(MercadoLibre)/.exec(c.url + c.fuente).slice(1).find(Boolean);
+
+  const oliva = 'https://www.bestbuy.com/product/apple-watch-series-12-gps-cellular-46mm-aluminum-case-with-olive-sport-band-s-m-dark-bronze-2026/6597812';
+  assert.equal(textoDePagina(oliva), 'product apple watch series 12 gps cellular 46mm aluminum case with olive sport band s m dark bronze 2026 6597812');
+  assert.equal(textoDePagina('https://www.amazon.com.mx/JBL-Port%C3%A1til-Bluetooth/dp/B0X'), 'JBL Portátil Bluetooth dp B0X');
+  // Un listado no dice nada del producto de la foto: su dirección es lo que alguien buscó.
+  for (const listado of ['https://listado.mercadolibre.com.pe/samsung-s26-ultra-white', 'https://www.amazon.com/s?k=jbl+boombox', 'https://www.bestbuy.com/site/samsung-galaxy-s-series/pcmcat1.c?id=1', 'https://www.mercadolibre.com.ar/c/celulares']) {
+    assert.equal(esPaginaDeListado(listado), true, listado);
+    assert.equal(textoDePagina(listado), '', listado);
+  }
+  for (const producto of [oliva, 'https://www.bestbuy.com/site/apple-iphone-17/6443.p', 'https://www.bestbuy.com/site/reviews/apple-iphone-17/6443', 'https://www.amazon.com/JBL-Boombox/dp/B0X', 'https://www.mercadolibre.com.ar/jbl-boombox-3-verde/p/MLA1', 'https://otra-tienda.com/jbl', '', null, 'no es una dirección']) {
+    assert.equal(esPaginaDeListado(producto), false, String(producto));
+  }
+
+  // El título del reloj llega cortado antes del color; la dirección lo dice entero.
+  const reloj = { nombre: 'Watch S12 46mm Dark Bronze - Olive SB M/L', color: 'Dark Bronze - Olive Sport Band' };
+  assert.deepEqual(candidatasDeResultados([
+    { title: 'Apple Watch Series 12 | MercadoLibre', ...ML(444444), pagina: 'https://listado.mercadolibre.com.ar/apple-watch-series-12-dark-bronze-olive-sport-band' },
+    { title: 'Apple Watch Series 12 (GPS) 46mm Aluminum Case with Black Sport Band M ...', ...BB('negro'), pagina: 'https://www.bestbuy.com/product/apple-watch-series-12-gps-46mm-aluminum-case-with-black-sport-band-m-l-black-2026/JJGCQP9FRY' },
+    { title: 'Apple Watch Series 12 (GPS + Cellular) 46mm Aluminum Case with Olive ...', ...BB('oliva'), pagina: oliva },
+    // El reloj con su cargador y otras cosas: la foto muestra el paquete.
+    { title: 'Bundle Apple Watch Series 12 (GPS) 46 mm Aluminum Case Sport Band with ...', ...BB('paquete'), pagina: 'https://www.bestbuy.com/product/apple-watch-series-12-gps-46-mm-aluminum-case-sport-band-with-accessories-dark-bronze-olive-2026/J2VJRRCT42' },
+  ], reloj).map(c => [cual(c), c.color, !!c.listado]), [['oliva', true, false], ['negro', false, false], ['MercadoLibre', false, true]]);
+  // El mismo producto con dos direcciones: la que no dice el nombre toma lo de la otra.
+  assert.deepEqual([productoDePagina('https://www.bestbuy.com/product/x/JJGCQLK6JZ'), productoDePagina('https://www.bestbuy.com/site/reviews/apple-macbook-air/6443012'), productoDePagina('https://www.amazon.sa/-/en/Apple-Watch/dp/B0HJB47DM6'),
+    productoDePagina('https://articulo.mercadolibre.com.ar/MLA-1234567890-jbl-_JM'), productoDePagina('https://listado.mercadolibre.com.ar/jbl'), productoDePagina('https://www.bestbuy.com/product/fb3f9232-f6ef-44a4-9262-be0bd4f1c6aa'), productoDePagina('')],
+  ['JJGCQLK6JZ', '6443012', 'B0HJB47DM6', 'MLA1234567890', '', '', '']);
+  assert.deepEqual(candidatasDeResultados([
+    { title: 'Apple MacBook Air 15 inch Laptop M5 chip with 10 core CPU and 10 core ...', ...BB('frente'), pagina: 'https://www.bestbuy.com/product/x/JJGCQLK6JZ' },
+    { title: 'Apple MacBook Air 15 inch Laptop M5 chip with 10 core CPU and 10 core ...', ...BB('teclado'), pagina: 'https://www.bestbuy.com/product/apple-macbook-air-15-inch-laptop-m5-chip-with-10-core-cpu-and-10-core-gpu-16gb-memory-512gb-ssd-starlight/JJGCQLK6JZ' },
+    { title: 'Apple MacBook Air 15 inch Laptop M5 chip with 10 core CPU and 10 core ...', ...BB('otro'), pagina: 'https://www.bestbuy.com/product/x/JJGCQLKKCG' },
+  ], { nombre: "MacBook Air 15'' M5 RAM 512gb", color: 'Starlight' }).map(c => [cual(c), c.color]), [['frente', true], ['teclado', true], ['otro', false]]);
+  // "Al" es aluminio: no se le pide al título.
+  assert.equal(candidatasDeResultados([{ title: 'Apple Watch SE 3 (GPS) 40mm Starlight Aluminum Case with Starlight ...', ...BB('se'), pagina: 'https://www.bestbuy.com/product/apple-watch-se-3-gps-40mm-starlight-aluminum-case-with-sand-sport-band-s-m/J1' }],
+    { nombre: 'Apple Watch SE 3 40mm', color: 'Starlight Al Sand Sport Band' })[0].color, true);
+  // El verde militar de JBL se llama "Squad".
+  assert.deepEqual(candidatasDeResultados([
+    { title: 'JBL Boombox 4 Portable Waterproof Speaker', ...BB('squad'), pagina: 'https://www.bestbuy.com/product/jbl-boombox-4-portable-waterproof-speaker-2025-squad/J3' },
+    { title: 'JBL Boombox 4 Portable Waterproof Speaker - Black', ...BB('negro') },
+  ], { nombre: 'JBL Boombox 4', color: 'Verde Militar' }).map(c => [cual(c), c.color]), [['squad', true], ['negro', false]]);
+
+  // Una notebook: el procesador que el título cortó está en la dirección, y con eso alcanza
+  // para reconocerla como parecida.
+  const lenovo = { nombre: 'Lenovo 83JT0047US 2 en 1 Intel Core Ultra 7 256V 16GB RAM 14" 2K Touch Windows 11' };
+  assert.deepEqual(candidatasDeResultados([
+    { title: 'Lenovo Yoga 7i 2 in 1 14" 2K OLED Touchscreen Laptop Core Ultra 7 ...', ...BB('yoga-14'), pagina: 'https://www.bestbuy.com/product/lenovo-yoga-7i-2-in-1-14-2k-oled-touchscreen-laptop-intel-core-ultra-7-256v-16gb-memory-1tb-ssd/J7' },
+    { title: 'Lenovo Yoga 7i 2 in 1 16" 2K Touchscreen Laptop Core Ultra 7 Processor ...', ...BB('yoga-16'), pagina: 'https://www.bestbuy.com/product/lenovo-yoga-7i-2-in-1-16-2k-touchscreen-laptop-intel-core-ultra-7-256v-16gb-memory-1tb-ssd/J8' },
+  ], lenovo).map(c => [cual(c), !!c.aproximada]), [['yoga-14', true]]);
+  // El color de una notebook casi nunca está en el título: vale, salvo que la página nombre otro.
+  const acer = { nombre: 'Acer AG15-21PT-R0E2 AMD Ryzen 5 40 16GB RAM 15.6" FHD IPS Touch Windows 11', color: 'Steam Blue' };
+  assert.deepEqual(candidatasDeResultados([
+    { title: 'Acer Aspire Go 15 AG15-21PT Laptop Pure Silver', ...A('plata') },
+    { title: 'Acer Aspire Go 15 AG15 21PT 15.6" Touchscreen Laptop 1920 x 1080 AMD ...', ...BB('azul'), pagina: 'https://www.bestbuy.com/product/acer-aspire-go-15-ag15-21pt-15-6-touchscreen-laptop-amd-ryzen-5-16gb-512gb-ssd-steam-blue/J3' },
+    { title: 'Acer Aspire Go 15 AG15-21PT Laptop', ...A('sin-color') },
+  ], acer).map(c => [cual(c), c.color]), [['azul', true], ['sin-color', true], ['plata', false]]);
+});
+
+test('la funda del equipo y lo que es PARA el equipo no son el equipo; una medida no es otro modelo', () => {
+  const A = n => ({ thumbnail: 'https://m.media-amazon.com/images/I/' + n + '.jpg' });
+  const quedan = (resultados, producto) => candidatasDeResultados(resultados, producto).map(c => /\/I\/([\w-]+)\.jpg/.exec(c.url)[1]);
+  // "X for MacBook Air … Case" es una carcasa aunque no diga "case for"; "15in" son 15 pulgadas.
+  assert.deepEqual(quedan([
+    { title: 'TALLYOO for MacBook Air 15 inch Case M5 M4 M3 M2 2026-2023', ...A('carcasa') },
+    { title: 'Apple MacBook Air 15in Laptop M5 chip', ...A('equipo') },
+  ], { nombre: "MacBook Air 15'' M5 RAM 512gb", color: 'Sky Blue' }), ['equipo']);
+  assert.deepEqual(quedan([
+    { title: 'Samsung Galaxy S25 Ultra Silicone Case Gray EF-PS938CJEGUS', ...A('funda') },
+    { title: 'Samsung Galaxy S25 Ultra Standing Grip Case Gray', ...A('con-agarre') },
+    { title: 'Samsung Galaxy S25 Ultra 256GB Titanium Gray', ...A('equipo') },
+  ], { nombre: 'Samsung S25 Ultra 12+', color: 'Gray' }), ['equipo']);
+  // El estuche de carga de unos auriculares es parte del producto.
+  assert.deepEqual(quedan([{ title: 'Apple AirPods Pro 3 Wireless Earbuds with MagSafe Charging Case', ...A('airpods') }], { nombre: 'AirPods Pro 3' }), ['airpods']);
+  // "2K" es la pantalla, no un "Pad 2K": antes descartaba la única foto de esta tablet.
+  const poco = candidatasDeResultados([{ title: 'Tableta Xiaomi Poco Pad X1 11.2 8gb 512gb 3,2k 8850mah Gris | Cuotas', ...A('poco') }], { nombre: 'Xiaomi Poco Pad X1 11.2" 8GB RAM WiFi (BR)', color: 'Grey' });
+  assert.deepEqual(poco.map(c => c.color), [true]);
+  // Lo que puede faltar es la marca o una palabra de relleno, no la que nombra al modelo.
+  const jbl = { nombre: 'JBL Party Box Ultimate Bivolt' };
+  assert.deepEqual(quedan([
+    { title: 'Customer Reviews: JBL Party Box 710 Portable Party Speaker', ...A('el-710') },
+    { title: 'JBL PartyBox Ultimate Wireless Party Speaker Black', ...A('ultimate') },
+    { title: 'Parlante PartyBox Ultimate 1100W', ...A('sin-marca') },
+  ], jbl), ['ultimate', 'sin-marca']);
+  // El título de la IA puede sumar palabras que ninguna tienda escribe ("Dual"): el modelo
+  // se reconoce también por el nombre de la lista.
+  assert.deepEqual(quedan([
+    { title: 'Samsung Galaxy S25 Ultra 512GB Titanium Gray (Unlocked)', ...A('s25') },
+    { title: 'Samsung Galaxy S25 512GB Gray', ...A('s25-comun') },
+  ], { nombre: 'Samsung S25 Ultra 12+', titulo: 'Samsung Galaxy S25 Ultra 256GB Titanium Gray 12GB RAM Dual SIM', color: 'Gray' }), ['s25']);
+  // Pero "17e" sigue siendo otro teléfono.
+  assert.deepEqual(quedan([{ title: 'Apple iPhone 17e 256GB Black', ...A('17e') }, { title: 'Apple iPhone 17 256GB Black 5G', ...A('17') }], { nombre: 'iPhone 17', color: 'Black' }), ['17']);
 });
 
 test('de la página de Amazon salen el primer producto, su título y sus fotos grandes', () => {

@@ -16,9 +16,11 @@
  *  - MercadoLibre y BestBuy no dejan entrar a su buscador a un programa (ML manda a
  *    verificar la cuenta y su API pide clave, BestBuy no contesta): a sus fotos se llega
  *    por el buscador de imágenes, que ya las tiene indexadas;
- *  - devuelve cada foto con su título y su tienda ({title, thumbnail, tienda}) para que
- *    `fotos.js` descarte lo que no es el modelo pedido. Ecommodo se queda con lo primero
- *    que aparece; acá una foto de otro producto no entra;
+ *  - devuelve cada foto con su título, su tienda y la página donde está publicada
+ *    ({title, thumbnail, tienda, pagina}) para que `fotos.js` descarte lo que no es el
+ *    modelo pedido. Ecommodo se queda con lo primero que aparece; acá una foto de otro
+ *    producto no entra. La página importa porque el buscador corta los títulos y el
+ *    nombre entero del producto —con su color y su código— suele estar en el link;
  *  - solo sirven las fotos alojadas en esas tres tiendas (`fotoDeTienda`).
  *
  * Los buscadores y Amazon pueden rechazar pedidos que salen de un centro de datos: cada
@@ -73,14 +75,23 @@ export function fotoDeTienda(valor) {
   return null;
 }
 
-/** Una lista de resultados sin fotos repetidas ni de otros sitios, cada una con su tienda y su versión grande. */
+/** La dirección de la página donde está publicada una foto, si es una dirección web corriente. */
+function paginaDe(valor) {
+  try {
+    const u = new URL(String(valor || ''));
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href.slice(0, 400) : '';
+  } catch { return ''; }
+}
+
+/** Una lista de resultados sin fotos repetidas ni de otros sitios, cada una con su tienda, su versión grande y su página. */
 function soloDeTiendas(crudos) {
   const vistas = new Set(), out = [];
   for (const r of crudos) {
     const foto = fotoDeTienda(r.imagen);
     if (!foto || vistas.has(foto.url)) continue;
     vistas.add(foto.url);
-    out.push({ title: String(r.titulo || '').replace(/\s+/g, ' ').trim(), thumbnail: foto.url, tienda: foto.tienda });
+    const pagina = paginaDe(r.pagina);
+    out.push({ title: String(r.titulo || '').replace(/\s+/g, ' ').trim(), thumbnail: foto.url, tienda: foto.tienda, ...(pagina ? { pagina } : {}) });
   }
   return out;
 }
@@ -100,14 +111,17 @@ export function resultadosDeBing(html) {
     try {
       const d = JSON.parse(desescapar(m[1]));
       // Bing marca las palabras buscadas con caracteres de uso privado: no son parte del título.
-      crudos.push({ imagen: d?.murl, titulo: String(d?.t || '').replace(/[-]/g, '') });
+      crudos.push({ imagen: d?.murl, titulo: String(d?.t || '').replace(/[-]/g, ''), pagina: d?.purl });
     } catch { /* un resultado roto no frena a los demás */ }
   }
   return soloDeTiendas(crudos);
 }
 
-async function buscarEnBing(q, pais) {
-  const r = await fetch(`https://www.bing.com/images/async?q=${encodeURIComponent(q)}&first=0&count=35&adlt=moderate&mkt=${pais}`, {
+const POR_PAGINA = 35;
+
+/** Una página de resultados de Bing Imágenes; `desde` es el primer resultado que se pide (0, 35…). */
+async function buscarEnBing(q, pais, desde = 0) {
+  const r = await fetch(`https://www.bing.com/images/async?q=${encodeURIComponent(q)}&first=${desde}&count=${POR_PAGINA}&adlt=moderate&mkt=${pais}`, {
     headers: { ...CABECERAS, 'Accept-Language': pais === 'es-AR' ? 'es-AR,es;q=0.9' : CABECERAS['Accept-Language'] },
     signal: AbortSignal.timeout(ESPERA_BUSCADOR_MS),
   });
@@ -119,7 +133,7 @@ async function buscarEnBing(q, pais) {
 export function resultadosDeDuckDuckGo(datos) {
   return soloDeTiendas((Array.isArray(datos?.results) ? datos.results : [])
     .filter(r => (r?.width || 0) >= 300 && (r?.height || 0) >= 300)
-    .map(r => ({ imagen: r.image, titulo: r.title })));
+    .map(r => ({ imagen: r.image, titulo: r.title, pagina: r.url })));
 }
 
 async function buscarEnDuckDuckGo(q) {
@@ -182,9 +196,11 @@ function intercalarPorTienda(resultados) {
  * Los resultados de la búsqueda de un producto. Nunca lanza: si ninguna fuente contesta
  * devuelve una lista vacía y `fuentes` dice qué pasó con cada una que se probó.
  *
- * Primero Bing, las tres tiendas a la vez. DuckDuckGo y la página de Amazon solo se
- * consultan si con lo anterior no `alcanza` (lo decide quien llama, que es quien sabe
- * cuántas fotos son del modelo pedido).
+ * Primero Bing, las tres tiendas a la vez. Si con eso no `alcanza` (lo decide quien llama,
+ * que es quien sabe cuántas fotos son del modelo pedido) se le pide la página siguiente:
+ * a la misma consulta Bing contesta cada vez con una cantidad distinta —medido el
+ * 4/12/2026, entre 2 y 13 fotos para la misma MacBook—. DuckDuckGo y la página de Amazon
+ * quedan para cuando ni así alcanza.
  */
 export async function buscarComoEcommodo(q, { alcanza = lista => lista.length >= 6 } = {}) {
   const fuentes = {}, vistas = new Set();
@@ -194,10 +210,16 @@ export async function buscarComoEcommodo(q, { alcanza = lista => lista.length >=
     resultados = intercalarPorTienda(resultados);
   };
 
-  const porTienda = await Promise.allSettled(CONSULTAS.map(([palabra, pais]) => buscarEnBing(`${q} ${palabra}`, pais)));
-  const contestaron = porTienda.filter(r => r.status === 'fulfilled');
-  for (const r of contestaron) sumar(r.value);
-  fuentes.bing = contestaron.length ? resultados.length : motivo(porTienda[0].reason);
+  for (const desde of [0, POR_PAGINA]) {
+    if (desde && alcanza(resultados)) break;
+    const porTienda = await Promise.allSettled(CONSULTAS.map(([palabra, pais]) => buscarEnBing(`${q} ${palabra}`, pais, desde)));
+    const contestaron = porTienda.filter(r => r.status === 'fulfilled');
+    for (const r of contestaron) sumar(r.value);
+    if (!desde) fuentes.bing = contestaron.length ? resultados.length : motivo(porTienda[0].reason);
+    else if (contestaron.length) fuentes.bing = resultados.length;
+    // Si la primera página no contestó, la segunda tampoco va a contestar.
+    if (!contestaron.length) break;
+  }
 
   for (const [nombre, buscar] of [['duckduckgo', buscarEnDuckDuckGo], ['amazon', buscarEnPaginaAmazon]]) {
     if (alcanza(resultados)) break;
