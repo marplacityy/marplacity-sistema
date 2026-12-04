@@ -4,6 +4,7 @@ import { rangoDeModelo, compararPesos } from '../shared/orden-tienda.js';
 import { RUBROS_CATALOGO, rubroDe, cantidadMaxima, capacidadPareja, separarColor, separarReloj } from '../shared/catalogo.js';
 import { agruparModelos } from '../shared/modelos-tienda.js';
 import { prestarFotos } from '../shared/fotos-guardadas.js';
+import { indiceDeBusqueda, palabrasBuscadas, coincideBusqueda } from '../shared/buscar-tienda.js';
 import { activarEventos } from './core/eventos.js';
 activarEventos();
 import { cargarConfiguracion } from './core/config-publica.js';
@@ -39,8 +40,8 @@ let RUBRO = null;      // el rubro abierto, o null en la portada
 let FILTRO = 'todo';   // la categoría abierta, o 'todo'
 let COND = '', ENTREGA = '', ORDEN = 'relevancia';   // los filtros de la página de rubro
 
-// La imagen de cada rubro cuando ningún producto suyo tiene foto.
-const ICONO_WA = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm0 1.8a8.2 8.2 0 0 1 0 16.4 8.1 8.1 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 0 1 12 3.8zm-3.3 4.4c-.2 0-.5 0-.7.3-.3.3-1 1-1 2.3s1 2.7 1.1 2.9c.2.2 2 3.1 4.9 4.3 2.4 1 2.9.8 3.4.7.5 0 1.7-.7 1.9-1.4.2-.7.2-1.2.2-1.4l-.5-.3-1.9-.9c-.3-.1-.4-.1-.6.1l-.9 1.1c-.2.2-.3.2-.6.1a7 7 0 0 1-3.4-3c-.3-.4.3-.4.8-1.5.1-.2 0-.4 0-.5l-.9-2c-.2-.6-.5-.5-.6-.5h-.6z"/></svg>';
+// El logo de WhatsApp está dibujado una sola vez, en catalogo.html (#i-wa).
+const ICONO_WA = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><use href="#i-wa"/></svg>';
 
 const usd = n => 'u$s ' + Math.round(n).toLocaleString('es-AR');
 
@@ -123,19 +124,25 @@ const waDelLocal = texto => LOCAL.whatsapp
 // suelta (#vista-pagina) donde se arma el producto, el carrito, el checkout o el
 // resultado del pedido. Cada una tiene su link y `desdeUrl` decide cuál se ve.
 
-function mostrarPagina(html){
+/** Lleva la página a una altura sin animarlo: al cambiar de vista no hay nada que recorrer. */
+const irA = y => window.scrollTo({ top: y, behavior: 'instant' });
+
+function mostrarPagina(html, { arriba = true } = {}){
+  quitarBarraCompra();
   document.getElementById('pagina').innerHTML = html;
   document.getElementById('vista-tienda').hidden = true;
   document.getElementById('vista-pagina').hidden = false;
-  window.scrollTo({ top: 0 });
+  if (arriba) irA(0);
 }
 function mostrarTienda(){
+  quitarBarraCompra();
   document.getElementById('vista-pagina').hidden = true;
   document.getElementById('vista-tienda').hidden = false;
 }
 
-const volver = (texto = 'Volver a la tienda', href = '#') =>
-  `<a class="volver" href="${esc(href)}"><span aria-hidden="true">←</span> ${esc(texto)}</a>`;
+/** El link de arriba de una página. Con `atras`, vuelve al listado tal como se lo dejó. */
+const volver = (texto = 'Volver a la tienda', href = '#', atras = false) =>
+  `<a class="volver" href="${esc(href)}"${atras ? ' ' + on('click', 'volverAlListado', '$event') : ''}><span aria-hidden="true">←</span> ${esc(texto)}</a>`;
 
 let AVISO_T = null;
 /** Un aviso que aparece abajo y se va solo. */
@@ -147,15 +154,27 @@ function aviso(texto, error){
   AVISO_T = setTimeout(() => { el.className = 'aviso-flotante'; }, 2600);
 }
 
-/** Tocar una tarjeta o elegir una variante lleva a la página del producto (#p=id). */
+/** Tocar una tarjeta lleva a la página del producto (#p=id). */
 window.abrirFicha = id => { location.hash = '#p=' + encodeURIComponent(id); };
+
+/**
+ * Elegir otra capacidad u otro color: es el mismo producto, así que reemplaza la entrada
+ * del historial en vez de sumar una. "Atrás" vuelve al listado, no a cada color que se miró.
+ */
+window.cambiarVariante = id => {
+  history.replaceState({ sesion: SESION, paso: PASO }, '', '#p=' + encodeURIComponent(id));
+  paginaProducto(id, { mismaFicha: true });
+};
+
+/** "Volver a la tienda" desde un producto que se abrió del listado: atrás, a donde se estaba. */
+window.volverAlListado = ev => { ev.preventDefault(); history.back(); };
 
 /**
  * La página del producto: galería a la izquierda y, a la derecha, el precio, la
  * disponibilidad, las variantes, la cantidad y los botones de compra. El link (#p=id) se
  * puede pegar en WhatsApp o Instagram y cae directo acá.
  */
-function paginaProducto(id){
+function paginaProducto(id, { mismaFicha = false } = {}){
   // Un link viejo a una variante que quedó repetida abre la que se muestra en su lugar.
   const p = PRODUCTOS.find(x => x.id === (MODELOS.repetidos.get(id) || id));
   if (!p) {
@@ -175,7 +194,8 @@ function paginaProducto(id){
   ].filter(Boolean).join('');
   const formas = formasDePago(p);
 
-  mostrarPagina(`${volver('Volver a la tienda', hashVista() || '#')}
+  // Al elegir otra capacidad u otro color la página no salta arriba: se sigue donde se estaba.
+  mostrarPagina(`${volver('Volver a la tienda', hashVista() || '#', DESDE_LISTADO.has(PASO))}
     <div class="producto" id="ficha">
       <div class="producto-fotos">
         <div class="producto-grande" id="ficha-grande">${fotos.length
@@ -213,8 +233,40 @@ function paginaProducto(id){
         </div>
         ${p.descripcion ? `<div class="producto-desc"><h3>Descripción</h3><p>${esc(p.descripcion)}</p></div>` : ''}
       </div>
-    </div>`);
+    </div>`, { arriba: !mismaFicha });
+  ponerBarraCompra(p);
   metaDeProducto(p);
+}
+
+// ── La barra de compra del celular ───────────────────────────
+//
+// En el celular la foto ocupa la primera pantalla y los botones de compra quedan más
+// abajo. Mientras no estén a la vista, una barra fija al pie lleva el precio, la variante
+// elegida y "Agregar al carrito". Cuando los botones de la página aparecen, se esconde:
+// nunca hay dos iguales en pantalla. En pantallas anchas no se usa (lo decide el CSS).
+let VIGIA_BARRA = null;
+
+function quitarBarraCompra(){
+  VIGIA_BARRA?.disconnect();
+  VIGIA_BARRA = null;
+  document.getElementById('barra-compra').hidden = true;
+  document.body.classList.remove('con-barra');
+}
+
+function ponerBarraCompra(p){
+  const barra = document.getElementById('barra-compra');
+  const botones = document.querySelector('#ficha .producto-acciones');
+  if (!botones || typeof IntersectionObserver !== 'function') return;
+  barra.innerHTML = `<div class="barra-compra-datos">
+      <strong>${usd(p.precioUSD)}</strong>
+      <span>${esc([p.gb, p.color].filter(Boolean).join(' · ') || p.titulo || p.nombre)}</span>
+    </div>
+    <button class="btn-primario" type="button" ${on('click', 'agregarAlCarrito', p.id)}>Agregar al carrito</button>`;
+  VIGIA_BARRA = new IntersectionObserver(([e]) => {
+    barra.hidden = e.isIntersecting;
+    document.body.classList.toggle('con-barra', !e.isIntersecting);
+  });
+  VIGIA_BARRA.observe(botones);
 }
 
 // Los metadatos de la página siguen al producto abierto: sirven al compartir el link y a
@@ -584,7 +636,7 @@ async function pedidoDesdeUrl(){
   const q = new URLSearchParams(location.search);
   const id = q.get('pedido');
   if (!id) return;
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(history.state, '', location.pathname);
   let d = { id, estado: 'creado', producto: '' };
   try {
     const r = await fetch(`${TIENDA_URL}/pedido/${encodeURIComponent(id)}`);
@@ -648,27 +700,82 @@ const verFiltros = abrir => { document.getElementById('filtros').classList.toggl
 window.toggleFiltros = () => verFiltros(!document.getElementById('filtros').classList.contains('abierto'));
 window.cerrarTeclado = () => document.getElementById('q').blur();
 
-/** Arma la vista que pide la URL. */
-function desdeUrl(){
+/**
+ * Arma la vista que pide la URL. Con `lugar` se está volviendo a un listado: queda como
+ * se lo dejó (lo buscado, la página, cada fila deslizada y la altura).
+ */
+function desdeUrl(lugar = null){
   const p = /^#p=(.+)$/.exec(location.hash);
   if (p) { paginaProducto(decodeURIComponent(p[1])); return; }
   if (location.hash === '#carrito') { paginaCarrito(); return; }
   if (location.hash === '#checkout') { paginaCheckout(); return; }
-  if (location.hash === '#contacto') return;
   const c = /^#c=(.+)$/.exec(location.hash);
   const r = /^#r=(.+)$/.exec(location.hash);
   const cat = c && categoriaPorSlug(decodeURIComponent(c[1]));
   const rub = r && rubroPorSlug(decodeURIComponent(r[1]));
   FILTRO = cat || 'todo';
   RUBRO = cat ? rubroDe(cat) : rub || null;
-  PAGINA = 1;
-  if (!cat && !rub) document.getElementById('q').value = '';
+  PAGINA = lugar ? lugar.pagina : 1;
+  // Entrar a una sección o a la portada deja de buscar: con algo escrito en el buscador se
+  // seguían viendo los resultados de la búsqueda debajo de la sección elegida.
+  document.getElementById('q').value = lugar ? lugar.q : '';
   verFiltros(false);
   metaDeProducto(null);
   mostrarTienda();
   pintarFiltros();
   pintarProductos();
-  window.scrollTo({ top: 0 });
+  if (lugar) {
+    document.querySelectorAll('#salida .fila').forEach((fila, i) => { fila.scrollLeft = lugar.filas[i] || 0; });
+    irA(lugar.y);
+  }
+  // #contacto es el pie: la portada, parada en los datos del local.
+  else if (location.hash === '#contacto') document.getElementById('contacto').scrollIntoView({ behavior: 'instant' });
+  else irA(0);
+}
+
+// ── El lugar de cada listado ─────────────────────────────────
+//
+// Al volver de un producto la tienda tiene que estar donde se la dejó. El navegador no lo
+// puede hacer solo, porque el listado se vuelve a armar: hasta el 4/12/2026 "atrás" dejaba
+// siempre arriba de todo. Cada entrada del historial lleva su número (`history.state.paso`)
+// y al salir de un listado se guarda cómo estaba. Si la entrada a la que se llega ya tiene
+// número, es que se está volviendo, y se la deja igual; si no, es una vista nueva y
+// arranca arriba. El número vale para esta carga de la página (`sesion`).
+const SESION = Math.random().toString(36).slice(2);
+let PASO = 0, PASOS = 0;
+const LUGARES = new Map();          // paso → cómo estaba ese listado al salir
+const DESDE_LISTADO = new Set();    // los pasos a los que se llegó desde un listado: su "Volver" es "atrás"
+try { history.scrollRestoration = 'manual'; } catch (e) { /* el navegador no deja: queda como estaba */ }
+
+const enListado = () => !document.getElementById('vista-tienda').hidden;
+
+function guardarLugar(){
+  if (!enListado()) return;
+  LUGARES.set(PASO, {
+    y: window.scrollY, pagina: PAGINA, q: document.getElementById('q').value,
+    filas: [...document.querySelectorAll('#salida .fila')].map(fila => fila.scrollLeft),
+  });
+}
+
+/** Le pone número a la entrada del historial en la que se está parado. */
+function numerarPaso(){
+  PASO = ++PASOS;
+  history.replaceState({ sesion: SESION, paso: PASO }, '');
+}
+
+/** Cambió el link: un producto, otro listado, el carrito, o "atrás". */
+function alNavegar(){
+  const veniaDeListado = enListado();
+  guardarLugar();
+  const estado = history.state;
+  if (estado && estado.sesion === SESION && Number.isInteger(estado.paso)) {
+    PASO = estado.paso;
+    desdeUrl(LUGARES.get(PASO) || null);
+    return;
+  }
+  numerarPaso();
+  if (veniaDeListado) DESDE_LISTADO.add(PASO);
+  desdeUrl();
 }
 
 const tipoDe = p => p.tipo || 'equipo';
@@ -688,6 +795,7 @@ let MODELOS = { grupoDe: new Map(), nombres: new Map(), capacidad: new Map(), re
 const claveGrupo = p => MODELOS.grupoDe.get(p.id) || null;
 
 function armarGrupos(){
+  INDICES.clear();
   MODELOS = agruparModelos(PRODUCTOS, { categoriaDe: catDe });
   // La capacidad de verdad: hay listas que cargan la RAM en ese campo y el disco en el nombre.
   for (const p of PRODUCTOS) if (MODELOS.capacidad.has(p.id)) p.gb = MODELOS.capacidad.get(p.id);
@@ -716,12 +824,16 @@ function nombreDeGrupo(lista){
   return titulos.size === 1 && [...titulos][0] || MODELOS.nombres.get(claveGrupo(lista[0])) || lista[0].nombre;
 }
 
-/** La tarjeta de un grupo: la foto de la primera variante que tenga, "desde" el precio más bajo. */
+/** La tarjeta de un grupo: "desde" el precio más bajo, con la foto de la variante que abre. */
 function tarjetaGrupo(lista){
-  const p = lista.find(x => fotosDe(x).length) || lista[0];
+  // La tarjeta abre la variante de su "desde" —la más barata— y, mientras haya, una con
+  // foto: la foto de la tarjeta es la del producto que se abre.
+  const precio = x => Number(x.precioUSD) || Infinity;
+  const conFoto = lista.filter(x => fotosDe(x).length);
+  const p = [...(conFoto.length ? conFoto : lista)].sort((a, b) => precio(a) - precio(b))[0];
   const gbs = [...new Set(lista.map(x => x.gb).filter(Boolean))].sort((a, b) => numGb(a) - numGb(b));
   const colores = [...new Set(lista.map(x => x.color).filter(Boolean))];
-  const desde = Math.min(...lista.map(x => Number(x.precioUSD) || Infinity));
+  const desde = Math.min(...lista.map(precio));
   // Hay que elegir capacidad y color: eso se hace en la página del producto.
   return `<article class="prod" ${on('click', 'abrirFicha', p.id)}>
     <div class="prod-foto">${sello(p)}${fotoTarjeta(p)}</div>
@@ -761,9 +873,9 @@ function selectoresVariante(p, grupo){
   const conColor = c => grupo.find(x => x.gb === p.gb && x.color === c) || grupo.find(x => x.color === c);
   return `<div class="variantes">
     ${gbs.length > 1 ? `<div><div class="t">${gbs.every(g => /mm$/i.test(g)) ? 'Tamaño' : 'Capacidad'}</div><div class="opciones">${gbs.map(gb =>
-      `<button class="opc${gb === p.gb ? ' on' : ''}" ${on('click', 'abrirFicha', conGb(gb).id)}>${esc(gb)}</button>`).join('')}</div></div>` : ''}
+      `<button class="opc${gb === p.gb ? ' on' : ''}" type="button" ${on('click', 'cambiarVariante', conGb(gb).id)}>${esc(gb)}</button>`).join('')}</div></div>` : ''}
     ${colores.length > 1 ? `<div><div class="t">Color</div><div class="opciones">${colores.map(c =>
-      `<button class="opc${c === p.color ? ' on' : ''}" ${on('click', 'abrirFicha', conColor(c).id)}>${esc(c)}</button>`).join('')}</div></div>` : ''}
+      `<button class="opc${c === p.color ? ' on' : ''}" type="button" ${on('click', 'cambiarVariante', conColor(c).id)}>${esc(c)}</button>`).join('')}</div></div>` : ''}
   </div>`;
 }
 
@@ -817,6 +929,10 @@ function porRelevancia(lista){
 }
 const ordenar = lista => ORDEN === 'menor' ? [...lista].sort((a, b) => a.precioUSD - b.precioUSD)
   : ORDEN === 'mayor' ? [...lista].sort((a, b) => b.precioUSD - a.precioUSD) : porRelevancia(lista);
+
+// El buscador: el índice de cada producto se arma una vez, la primera vez que se busca.
+const INDICES = new Map();
+const indiceDe = p => INDICES.get(p.id) || INDICES.set(p.id, indiceDeBusqueda(p, { categoria: catDe(p), rubro: rubroDeProd(p) })).get(p.id);
 
 const pasaPrecio = p => (!PRECIO_MIN || p.precioUSD >= Number(PRECIO_MIN)) && (!PRECIO_MAX || p.precioUSD <= Number(PRECIO_MAX));
 
@@ -873,10 +989,15 @@ function pintarFiltros(){
       <select aria-label="Ordenar" ${on('change', 'setFiltro', 'orden', '$value')}>${[['relevancia', 'Más relevantes'], ['menor', 'Menor precio'], ['mayor', 'Mayor precio']].map(([v, t]) =>
         `<option value="${v}"${ORDEN === v ? ' selected' : ''}>${t}</option>`).join('')}</select>
     </div>`;
-  document.querySelectorAll('#nav-rubros a').forEach(a => {
+  const tira = document.getElementById('nav-rubros');
+  tira.querySelectorAll('a').forEach(a => {
     a.classList.toggle('on', a.dataset.rubro === (RUBRO || ''));
-    // La sección abierta queda a la vista en la tira, aunque haya que deslizarla.
-    if (a.classList.contains('on')) a.scrollIntoView({ block: 'nearest', inline: 'center' });
+    // La sección abierta queda a la vista en la tira, aunque haya que deslizarla. Se mueve
+    // solo la tira: scrollIntoView movía también la página, y estando abajo la subía.
+    if (a.classList.contains('on')) {
+      const izquierda = a.getBoundingClientRect().left - tira.getBoundingClientRect().left + tira.scrollLeft;
+      tira.scrollLeft = izquierda - (tira.clientWidth - a.offsetWidth) / 2;
+    }
   });
 }
 
@@ -903,7 +1024,14 @@ function grilla(lista){
   return `<div class="grilla">${tarjetas.slice((PAGINA - 1) * POR_PAGINA, PAGINA * POR_PAGINA).join('')}</div>${paginacion(tarjetas.length)}`;
 }
 
-const vacio = (icono, titulo, detalle) => `<div class="vacio"><div class="vacio-icono">${icono}</div><h2>${titulo}</h2><p>${detalle}</p></div>`;
+const vacio = (icono, titulo, detalle, extra = '') => `<div class="vacio"><div class="vacio-icono">${icono}</div><h2>${titulo}</h2><p>${detalle}</p>${extra}</div>`;
+
+/** Nada coincide. Si se estaba buscando y el local tiene WhatsApp, se ofrece preguntarlo ahí. */
+function sinResultados(q){
+  const wa = q && waDelLocal(`Hola! Busco ${q}, ¿lo tienen?`);
+  return vacio('🔍', 'No se encontraron productos', wa ? 'Probá con otra palabra, o preguntanos por WhatsApp.' : 'Probá con otra búsqueda o filtro.',
+    wa ? `<a class="btn-borde" href="${esc(wa)}" target="_blank" rel="noopener">${ICONO_WA} Preguntar por WhatsApp</a>` : '');
+}
 
 /**
  * Qué se ve a la derecha: buscando o filtrando, una grilla con todo lo que coincida;
@@ -911,8 +1039,10 @@ const vacio = (icono, titulo, detalle) => `<div class="vacio"><div class="vacio-
  * rubro, sus productos deslizando y "ver todos".
  */
 function pintarProductos(){
-  const q = document.getElementById('q').value.trim().toLowerCase();
-  const coincide = p => `${p.titulo || ''} ${p.nombre} ${p.gb} ${p.color} ${p.estado} ${catDe(p)}`.toLowerCase().includes(q);
+  // Se busca por palabras, en cualquier orden (shared/buscar-tienda.js).
+  const buscadas = palabrasBuscadas(document.getElementById('q').value);
+  const q = buscadas.length ? document.getElementById('q').value.trim() : '';
+  const coincide = p => coincideBusqueda(indiceDe(p), buscadas);
   const salida = document.getElementById('salida');
   const conteo = document.getElementById('conteo');
   conteo.textContent = '';
@@ -930,7 +1060,7 @@ function pintarProductos(){
     const lista = ordenar(base.filter(p => pasaFiltros(p) && pasaPrecio(p)));
     const titulo = q ? '' : `<h2 class="listado-titulo">${esc(FILTRO !== 'todo' ? FILTRO : RUBRO || 'Todos los productos')}</h2>`;
     conteo.textContent = lista.length ? textoConteo(cuenta(lista)) + (q ? ` para “${q}”` : '') : '';
-    salida.innerHTML = titulo + (lista.length ? grilla(lista) : vacio('🔍', 'No se encontraron productos', 'Probá con otra búsqueda o filtro.'));
+    salida.innerHTML = titulo + (lista.length ? grilla(lista) : sinResultados(q));
     return;
   }
 
@@ -1007,6 +1137,7 @@ function pie(actualizado){
     document.getElementById('pie').innerHTML = pie(d.actualizado);
 
     pintarNavegacion();
+    numerarPaso();
     desdeUrl();
     pedidoDesdeUrl();
   }catch(e){
@@ -1018,15 +1149,17 @@ function pie(actualizado){
 // del carrito: ahí se vuelve a la tienda sin perder lo escrito.
 document.getElementById('q').addEventListener('input', () => {
   PAGINA = 1;
-  if (document.getElementById('vista-tienda').hidden) {
-    history.pushState(null, '', location.pathname + location.search + hashVista());
+  if (!enListado()) {
+    PASO = ++PASOS;
+    history.pushState({ sesion: SESION, paso: PASO }, '', location.pathname + location.search + hashVista());
     metaDeProducto(null);
     mostrarTienda();
     pintarFiltros();
   }
   pintarProductos();
+  irA(0);   // los resultados se leen desde arriba
 });
-window.addEventListener('hashchange', desdeUrl);
+window.addEventListener('hashchange', alNavegar);
 
 // Compatibilidad de los controles HTML al pasar a módulos ES.
 Object.assign(window, { tarjeta, linkWhatsApp, metaDeProducto, formasDePago, textoPedido, pantallaPedido, pedidoDesdeUrl, armarGrupos, tarjetaGrupo, entradas, selectoresVariante, categorias, rubros, pintar, hace, paginaProducto, paginaCarrito, paginaCheckout });

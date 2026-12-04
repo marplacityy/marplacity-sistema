@@ -65,10 +65,28 @@ test('entre dos ofertas de la misma variante queda la que está en el local, y s
     P('iPhone 16', '128GB', 'Black', 875, { tipo: 'equipo' }),         // de lista, pero ya está en el local
     P('iPhone 16 (SIM + eSIM)', '128GB', 'Black', 855),
     P('iPhone 16', '128GB', 'Pink', 885), P('iPhone 16 (SIM + eSIM)', '128GB', 'Pink', 855),
-    // Lo que viene del stock no sobra ni hace sobrar: es una unidad que está ahí.
+    // La unidad del stock está en el local: es la que se muestra, aunque a pedido salga menos.
     P('iPhone 16', '128GB', 'Pink', 870, { id: 'stock_1', tipo: 'equipo' }),
   ];
-  assert.deepEqual(tarjetas(productos), { 'iPhone 16': ['128GB Black 875', '128GB Pink 855', '128GB Pink 870'] });
+  assert.deepEqual(tarjetas(productos), { 'iPhone 16': ['128GB Black 875', '128GB Pink 870'] });
+  assert.equal(agruparModelos(productos).repetidos.get(productos[3].id), 'stock_1', 'el link del que sobra abre el que queda');
+});
+
+test('la misma variante en una lista y en el stock es una sola: nunca dos precios en una tarjeta', () => {
+  const ipad = (nombre, gb, color, precio, extra) => P(nombre, gb, color, precio, { categoria: 'iPad nuevos', ...extra });
+  const productos = [
+    // El Apple Pencil Pro del stock a 180 y el de la lista a 160, los dos en el local: la
+    // tarjeta decía "desde u$s 160" y al abrirla costaba 180, sin forma de elegir el otro.
+    P('Apple Pencil Pro', '', '', 180, { id: 'stock_pencil', tipo: 'equipo', categoria: 'Accesorios iPad' }),
+    P('Apple Pencil Pro', '', '', 160, { id: 'lista_pencil', tipo: 'equipo', categoria: 'Accesorios iPad' }),
+    // En consignación y en una lista, al mismo precio: queda el que está en el local.
+    ipad('iPad A16 11"', '128GB', 'Blue', 550, { id: 'lista_ipad' }), ipad('iPad 11 (A16)', '128GB', 'Blue', 550, { id: 'consig_ipad', tipo: 'equipo' }),
+    // Los dos en el local y al mismo precio: queda la unidad del stock.
+    ipad('iPad A16', '256GB', 'Pink', 675, { id: 'lista_ipad_256', tipo: 'equipo' }), ipad('iPad A16', '256GB', 'Pink', 675, { id: 'stock_ipad_256', tipo: 'equipo' }),
+  ];
+  const r = agruparModelos(productos);
+  assert.deepEqual(Object.fromEntries(r.repetidos), { stock_pencil: 'lista_pencil', lista_ipad: 'consig_ipad', lista_ipad_256: 'stock_ipad_256' });
+  assert.deepEqual(tarjetas(productos), { 'Apple Pencil Pro': ['160'], 'iPad A16': ['128GB Blue 550', '256GB Pink 675'] });
 });
 
 test('las pulgadas y la RAM separan modelos, salvo que haya una sola posible', () => {

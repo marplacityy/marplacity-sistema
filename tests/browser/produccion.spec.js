@@ -159,7 +159,12 @@ test('los relojes van por modelo con su tamaño y color, y el que no tiene foto 
     'Apple Watch SE 3 + Cellular | 40mm · Starlight',
     'Apple Watch SE 3 | 40mm · Starlight',
   ]);
+  // La tarjeta abre la variante de su "desde": el de 42mm, que viene en un solo color.
   await page.locator('.prod', { hasText: 'Series 12' }).click();
+  await expect(page.locator('.producto-precio')).toHaveText('u$s 485');
+  await expect(page.locator('.variantes .t')).toHaveText(['Tamaño']);
+  await page.locator('.variantes .opc', { hasText: '46mm' }).click();
+  await expect(page.locator('.producto-precio')).toHaveText('u$s 545');
   await expect(page.locator('.variantes .t')).toHaveText(['Tamaño', 'Color']);
   await expect(page.locator('.variantes .opc')).toContainText(['42mm', '46mm', 'Black Sport Band']);
 

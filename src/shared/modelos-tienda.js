@@ -4,8 +4,9 @@
  * Cada proveedor escribe el mismo equipo a su manera: "iPhone 17" y "iPhone 17 // SIM +
  * eSIM"; "MacBook Air 15'' M5 RAM 512gb" con la RAM cargada en el campo de la capacidad,
  * y "MacBook Air M5 15\" 16GB". En la tienda cada modelo va en una sola tarjeta, con la
- * capacidad y el color para elegir adentro; y cuando dos proveedores ofrecen la misma
- * variante queda una sola: la que está en el local y, si no, la más barata.
+ * capacidad y el color para elegir adentro; y cuando la misma variante está dos veces
+ * —la ofrecen dos proveedores, o está en una lista y además en el stock— queda una sola:
+ * la que está en el local y, si no, la más barata.
  *
  * La regla la puso Juni el 22/11/2026: con precio parecido es el mismo producto ("el 17 o
  * el 16 es el mismo"); si uno es considerablemente más caro —el iPhone 18 Pro Max "con
@@ -72,8 +73,6 @@ export function nombreDeModelo(nombre, { sinChip = false } = {}) {
 }
 
 const precioDe = p => Number(p?.precioUSD) || 0;
-// Entre dos ofertas de la misma variante: primero la que está en el local, después la más barata.
-const esMejor = (a, b) => ((a.tipo === 'pedido') - (b.tipo === 'pedido') || precioDe(a) - precioDe(b)) < 0;
 
 /** El precio más bajo de cada capacidad de una lista de productos. */
 function minimos(productos, fichas) {
@@ -103,9 +102,12 @@ function preciosParecidos(a, b) {
  *   nombres    Map(clave → nombre del modelo, armado desde los nombres de las listas)
  *   capacidad  Map(id → capacidad de almacenamiento), cuando se pudo saber
  *   repetidos  Map(id que sobra → id que queda): la misma variante (capacidad y color)
- *              ofrecida por dos listas de proveedores. Queda la que está en el local y,
- *              entre iguales, la más barata. Lo que viene del stock nunca sobra ni hace
- *              sobrar a nadie: es una unidad que está ahí.
+ *              publicada más de una vez, venga de dos listas de proveedores o de una
+ *              lista y del stock. Queda la que está en el local; entre iguales, la más
+ *              barata; y a igual precio, la unidad del stock antes que el renglón de
+ *              una lista. Hasta el 4/12/2026 lo del stock nunca sobraba, y adentro de una
+ *              tarjeta quedaban dos ofertas de la misma variante con una sola a la vista:
+ *              el Apple Pencil Pro decía "desde u$s 160" y al abrirlo costaba 180.
  */
 export function agruparModelos(productos, { categoriaDe = p => p.categoria || 'Otros', deLista = p => String(p?.id ?? '').startsWith('lista_') } = {}) {
   const fichas = new Map(), familias = new Map();
@@ -118,6 +120,9 @@ export function agruparModelos(productos, { categoriaDe = p => p.categoria || 'O
     (familias.get(k) || familias.set(k, []).get(k)).push(p);
   }
 
+  // Entre dos ofertas de la misma variante: primero la que está en el local, después la
+  // más barata y, a igual precio, la que no viene de una lista.
+  const esMejor = (a, b) => ((a.tipo === 'pedido') - (b.tipo === 'pedido') || precioDe(a) - precioDe(b) || !!deLista(a) - !!deLista(b)) < 0;
   const grupoDe = new Map(), nombres = new Map(), capacidad = new Map(), repetidos = new Map();
   for (const [familia, lista] of familias) {
     // Las pulgadas y la RAM separan modelos (iPad Air de 11 y de 13), pero no todos los
@@ -157,13 +162,12 @@ export function agruparModelos(productos, { categoriaDe = p => p.categoria || 'O
         for (const p of g.variantes) {
           grupoDe.set(p.id, clave);
           if (fichas.get(p).capacidad) capacidad.set(p.id, fichas.get(p).capacidad);
-          if (!deLista(p)) continue;
           const otra = laQueQueda.get(variante(p));
           if (!otra || esMejor(p, otra)) laQueQueda.set(variante(p), p);
         }
         for (const p of g.variantes) {
-          const queda = deLista(p) && laQueQueda.get(variante(p));
-          if (queda && queda !== p) repetidos.set(p.id, queda.id);
+          const queda = laQueQueda.get(variante(p));
+          if (queda !== p) repetidos.set(p.id, queda.id);
         }
       });
     }

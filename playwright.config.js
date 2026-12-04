@@ -22,6 +22,8 @@ export default defineConfig({
   ],
   projects: [
     { name: 'pages', testMatch: 'pages.spec.js', use: { baseURL: pages } },
+    // La tienda pública, como la ve un cliente desde el celular, sobre la copia de Pages.
+    { name: 'tienda', testMatch: 'tienda.spec.js', use: { ...devices['iPhone 13'], defaultBrowserType: 'chromium', baseURL: pages } },
     { name: 'produccion', testMatch: 'produccion.spec.js', use: { baseURL: 'http://127.0.0.1:3101' } },
     { name: 'escritorio', testMatch: 'flujos.spec.js', use: { baseURL: 'http://127.0.0.1:3102', viewport: { width: 1440, height: 1000 } } },
     { name: 'celular', testMatch: 'movil.spec.js', use: { ...devices['iPhone 13'], defaultBrowserType: 'chromium', baseURL: 'http://127.0.0.1:3102' } },
