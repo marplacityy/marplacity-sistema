@@ -14,6 +14,7 @@ import { populateRepuestoSelects } from '../modulos/costos.js';
 import { renderEncargues } from '../modulos/encargues.js';
 import { renderInv, renderICatTags, populateICatSelects } from '../modulos/inventario.js';
 import { renderCatalogo, renderFichaCatalogo, pintarBadgePedidos, renderPedidos } from '../modulos/catalogo.js';
+import { revisarPublicarSola } from '../modulos/publicar-sola.js';
 import { renderFijos } from '../modulos/gastos-fijos.js';
 import { renderConsig, renderPagos, populateProveedoresDL } from '../modulos/consignacion.js';
 import { renderStock } from '../modulos/stock.js';
@@ -336,6 +337,7 @@ export async function init() {
       }));
       contextoApp.consigItems.sort((a, b) => (b.fechaEntrada || '').localeCompare(a.fechaEntrada || ''));
       if (contextoApp.currentPage === 'consig') renderConsig();
+      if (contextoApp.currentPage === 'catalogo') deb('catalogo', renderCatalogo);   // lo que está en consignación sale en la tienda
       setSyncDot('ok');
     }, snapErr);
     onSnapshot(contextoApp.myQ(contextoApp.pagosCol), snap => {
@@ -354,6 +356,7 @@ export async function init() {
       }));
       contextoApp.stockItems.sort((a, b) => (b.fechaEntrada || '').localeCompare(a.fechaEntrada || ''));
       if (contextoApp.currentPage === 'stock') renderStock();
+      if (contextoApp.currentPage === 'catalogo') deb('catalogo', renderCatalogo);   // un equipo vendido deja de salir en la tienda
       setSyncDot('ok');
     }, snapErr);
     onSnapshot(contextoApp.myQ(contextoApp.amortsCol), snap => {
@@ -438,6 +441,7 @@ export async function init() {
       contextoApp.catPublicadoCargado = true;   // ya se sabe qué hay en la tienda (aunque sea nada)
       setSyncDot('ok');
       contextoApp.puedeAdministrarLocal = contextoApp.catPublicado?.userId === contextoApp.uid;
+      revisarPublicarSola();   // solo el dueño de lo publicado puede publicar solo
       if (contextoApp.puedeAdministrarLocal && !cancelarConfiguracionLocal.length) suscribirConfiguracionLocal();
       if (!contextoApp.puedeAdministrarLocal) {
         cancelarConfiguracionLocal.forEach(cancelar => cancelar());
@@ -468,6 +472,7 @@ export async function init() {
       if (snap.exists()) {
         const d = snap.data();
         contextoApp.cfg = d;
+        revisarPublicarSola();   // el interruptor "Publicar sola" vive en la configuración
         if (d.cats) {
           contextoApp.cats = d.cats;
           renderCatTags();

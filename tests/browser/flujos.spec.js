@@ -798,3 +798,75 @@ test('buscar fotos desde la ficha mide cada candidata: marca la de fondo blanco 
   await expect(page.locator('#btn-cat-traer')).toContainText('2');
   expect(errores).toEqual([]);
 });
+
+test('con "Publicar sola" los cambios llegan a la tienda sin tocar el botón, y la tienda no se vacía sola', async ({ page }) => {
+  const errores = await preparar(page);
+  await entrar(page);
+  const leer = ruta => page.evaluate(r => window.__datosPrueba.leer(r), ruta);
+  const enTienda = async () => (await leer('catalogo/publico')).productos;
+  await page.evaluate(async () => {
+    const d = window.__datosPrueba;
+    // La espera normal es de 15 segundos; acá, un segundo.
+    await d.cargar('config/usuario-prueba', { ...d.leer('config/usuario-prueba'), catalogoIncluidos: ['consig_consig-1'], catalogoIdsV2: true, catalogoAutoEsperaSeg: 1 });
+    await d.cargar('catalogo/publico', { productos: [] });
+  });
+  await ir(page, 'catalogo');
+
+  // Apagada, como siempre: lo que cambió espera al botón.
+  await expect(page.locator('#cat-auto')).not.toBeChecked();
+  await expect(page.locator('#cat-estado')).toContainText('Tocá Publicar');
+  await page.waitForTimeout(1700);
+  expect(await enTienda()).toHaveLength(0);
+
+  // Se activa el interruptor: lo pendiente sale solo, con la versión del sistema que lo publicó.
+  await page.locator('.cat-sola').click();
+  await expect(page.locator('#cat-auto')).toBeChecked();
+  await expect(page.locator('#toast')).toContainText('Publicar sola activado');
+  await expect(page.locator('#cat-bajada')).toContainText('se publica solo');
+  await expect.poll(async () => (await enTienda()).length, { timeout: 8000 }).toBe(1);
+  const publicado = await leer('catalogo/publico');
+  expect(publicado.version).toMatch(/^v\d{4}\.\d{2}\.\d{2}-[A-Z]$/);
+  expect(publicado.local.nombre).toBe('MarplaCity');
+  const precio = publicado.productos[0].precioUSD;
+  expect(precio).toBeGreaterThan(0);
+  await expect(page.locator('#cat-estado')).toContainText('se publica sola');
+  expect((await leer('config/usuario-prueba')).catalogoAutoPublicar).toBe(true);
+  await page.screenshot({ path: '.runtime/catalogo-publicar-sola.png' });
+
+  // Un precio cambiado desde otra pantalla llega a la tienda sin tocar nada.
+  await ir(page, 'home');
+  await page.evaluate(async () => {
+    const d = window.__datosPrueba;
+    await d.cargar('consig/consig-1', { ...d.leer('consig/consig-1'), precioVenta: 480 });
+  });
+  await expect.poll(async () => (await enTienda())[0]?.precioUSD, { timeout: 8000 }).toBe(480);
+  expect(precio).not.toBe(480);
+  await expect(page.locator('#toast')).toContainText('Tienda actualizada sola');
+
+  // Se vende el único equipo: la tienda quedaría vacía, y eso no se publica solo.
+  await page.evaluate(async () => {
+    const d = window.__datosPrueba;
+    await d.cargar('consig/consig-1', { ...d.leer('consig/consig-1'), status: 'vendido' });
+  });
+  await expect(page.locator('#toast')).toContainText('no se publicó sola', { timeout: 8000 });
+  await page.waitForTimeout(1500);
+  expect(await enTienda()).toHaveLength(1);
+  await ir(page, 'catalogo');
+  await expect(page.locator('#cat-estado')).toContainText('quedaría vacía');
+  // A mano sí: es una decisión del dueño.
+  await page.locator('#btn-cat-publicar').click();
+  await expect.poll(async () => (await enTienda()).length).toBe(0);
+
+  // Apagada otra vez, los cambios vuelven a esperar al botón.
+  await page.locator('.cat-sola').click();
+  await expect(page.locator('#cat-auto')).not.toBeChecked();
+  await expect(page.locator('#toast')).toContainText('Publicar sola apagado');
+  await page.evaluate(async () => {
+    const d = window.__datosPrueba;
+    await d.cargar('consig/consig-1', { ...d.leer('consig/consig-1'), status: 'en_stock' });
+  });
+  await page.waitForTimeout(1700);
+  expect(await enTienda()).toHaveLength(0);
+  await expect(page.locator('#cat-estado')).toContainText('Tocá Publicar');
+  expect(errores).toEqual([]);
+});

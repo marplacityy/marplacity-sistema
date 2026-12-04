@@ -22,7 +22,7 @@ import { setSyncDot } from '../core/datos.js';
 import { setDoc, addDoc, serverTimestamp } from 'firebase/firestore';
 import { workerHeaders } from './reportes.js';
 import { proveedores, kbUltimaLista, interpretarTextoLista, conMargenDeCosto, fusionarListaKb } from './conocimiento.js';
-import { catalogoCandidatos, renderCatalogo, archivosDeFotos, guardarFotos } from './catalogo.js';
+import { catalogoCandidatos, renderCatalogo, archivosDeFotos, guardarFotos, avisoDePublicar } from './catalogo.js';
 
 const idDe = nombre => String(nombre).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'lista';
 const el = id => document.getElementById(id);
@@ -250,7 +250,7 @@ export function inicializarImportarLista() {
       if (quiere.fotos) await buscarFotos(productos()); else avance('fotos', 'Fotos: no se buscaron', 'espera');
       if (quiere.desc) await escribirDescripciones(productos()); else avance('desc', 'Descripciones: no se escribieron', 'espera');
 
-      avance('fin', quiere.tienda ? 'Listo. Revisá los productos y tocá "Publicar" para que salgan en la tienda.' : 'Listo. Elegí cuáles mandar a la tienda desde Fuentes.', 'ok');
+      avance('fin', quiere.tienda ? avisoDePublicar('Listo. Revisá los productos y tocá "Publicar" para que salgan en la tienda.', 'Listo. Los productos salen en la tienda solos, en unos segundos.') : 'Listo. Elegí cuáles mandar a la tienda desde Fuentes.', 'ok');
       setSyncDot('ok');
     } catch (e) {
       console.error(e);

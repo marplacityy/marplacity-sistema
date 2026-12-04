@@ -2,11 +2,16 @@
       <div class="page-header" style="display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;">
         <div style="flex:1;min-width:240px;">
           <h1>Catálogo web</h1>
-          <p>Tu tienda online. Lo que cambiás acá se publica cuando tocás el botón.</p>
+          <p id="cat-bajada">Tu tienda online. Lo que cambiás acá se publica cuando tocás el botón.</p>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <button class="btn-secondary" style="width:auto;" data-click="copiarLinkCatalogo">📋 Copiar link</button>
           <button class="btn-secondary" style="width:auto;" data-click="abrirTiendaPublica">↗ Ver tienda</button>
+          <label class="cat-sola" title="Con esto activado, la tienda se publica sola unos segundos después de cada cambio, mientras el sistema esté abierto. No publica una tienda vacía ni una que pierde más de la mitad de los productos de golpe: eso sigue siendo a mano.">
+            <input type="checkbox" id="cat-auto" data-change="catPublicarSola" data-args='["$checked"]'>
+            <span class="cat-sola-llave" aria-hidden="true"></span>
+            <span>Publicar sola</span>
+          </label>
           <button class="btn-add" id="btn-cat-publicar" data-click="publicarCatalogo">🌐 Publicar</button>
         </div>
       </div>

@@ -38,7 +38,7 @@ import { esc, showToast, requiereDuenoDelLocal } from '../core/interfaz.js';
 import { setSyncDot } from '../core/datos.js';
 import { updateDoc } from 'firebase/firestore';
 import { workerHeaders, textoDeIA } from './reportes.js';
-import { catalogoCandidatos, renderCatalogo, guardarFotos } from './catalogo.js';
+import { catalogoCandidatos, renderCatalogo, guardarFotos, avisoDePublicar } from './catalogo.js';
 
 const TANDA = 20;        // modelos por vez: son muchas búsquedas seguidas y conviene revisar de a poco
 const MAX_FOTOS = 6;     // lo que acepta /fotos/traer por producto
@@ -550,7 +550,7 @@ export function inicializarFotosFaltantes() {
       linea(r.fotos ? `${plural(r.fotos, 'foto guardada', 'fotos guardadas')} en ${plural(r.conFotos, 'producto', 'productos')}${r.fallidas ? ` · ${plural(r.fallidas, 'foto no se pudo bajar', 'fotos no se pudieron bajar')}` : ''}` : 'No se guardó ninguna foto', r.fotos ? 'ok' : 'mal');
       if (sinFotos) linea(`${plural(sinFotos, 'producto', 'productos')} sin fotos nuevas: se pueden subir o pegar el link desde la ficha`, 'espera');
       for (const e of r.errores.slice(0, 4)) linea(e, 'mal');
-      linea(publicar ? 'La tienda quedó publicada' : 'Falta publicar: tocá "Publicar" para que se vea en la tienda', publicar ? 'ok' : 'espera');
+      linea(publicar ? 'La tienda quedó publicada' : avisoDePublicar('Falta publicar: tocá "Publicar" para que se vea en la tienda', 'La tienda se publica sola en unos segundos'), publicar ? 'ok' : 'espera');
       if (T.restantes) linea(T.deSeleccion ? `Quedan ${plural(T.restantes, 'modelo', 'modelos')} de la selección para otra tanda` : `Quedan ${plural(T.restantes, 'modelo', 'modelos')} sin foto para otra tanda`, 'espera');
       el('btn-ff-seguir').style.display = T.restantes ? '' : 'none';
       setSyncDot('ok');

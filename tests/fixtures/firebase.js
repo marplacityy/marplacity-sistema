@@ -34,7 +34,9 @@ export const where = (campo, op, valor) => ({ tipo: 'where', campo, op, valor })
 export const orderBy = (campo, orden = 'asc') => ({ tipo: 'orderBy', campo, orden });
 export const limit = cantidad => ({ tipo: 'limit', cantidad });
 export const query = (base, ...filtros) => ({ ...base, filtros });
-const snapshotDoc = path => ({ id: path.split('/').at(-1), exists: () => docs.has(path), data: () => copiar(docs.get(path)) });
+// Acá no hay caché ni guardados pendientes: todo lo que se lee ya está "confirmado por el servidor".
+const metadata = { fromCache: false, hasPendingWrites: false };
+const snapshotDoc = path => ({ id: path.split('/').at(-1), exists: () => docs.has(path), data: () => copiar(docs.get(path)), metadata });
 function seleccion(ref) {
   let filas = [...docs].filter(([path]) => path.startsWith(ref.path + '/') && path.split('/').length === ref.path.split('/').length + 1);
   for (const filtro of ref.filtros || []) {
@@ -44,12 +46,14 @@ function seleccion(ref) {
   }
   return filas.map(([path]) => snapshotDoc(path));
 }
-const snapshotQuery = ref => { const lista = seleccion(ref); return { docs: lista, size: lista.length, empty: !lista.length, forEach: fn => lista.forEach(fn), docChanges: () => lista.map(d => ({ type: 'added', doc: d })) }; };
+const snapshotQuery = ref => { const lista = seleccion(ref); return { docs: lista, size: lista.length, empty: !lista.length, metadata, forEach: fn => lista.forEach(fn), docChanges: () => lista.map(d => ({ type: 'added', doc: d })) }; };
 export const getDoc = async ref => snapshotDoc(ref.path);
 export const getDocs = async ref => snapshotQuery(ref);
 export const getDocFromServer = getDoc;
 export const getDocsFromServer = getDocs;
-export function onSnapshot(ref, callback) {
+// Como en Firestore, el segundo argumento puede ser las opciones ({ includeMetadataChanges }).
+export function onSnapshot(ref, ...resto) {
+  const callback = resto.find(x => typeof x === 'function');
   const entrada = { ref, callback, previos: new Set() };
   suscripciones.add(entrada);
   queueMicrotask(() => emitir(entrada));

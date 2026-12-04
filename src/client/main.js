@@ -33,6 +33,7 @@ import { inicializarCatalogo } from './modulos/catalogo.js';
 import { inicializarImportarLista } from './modulos/importar-lista.js';
 import { inicializarDuplicados } from './modulos/duplicados.js';
 import { inicializarFotosFaltantes } from './modulos/fotos-faltantes.js';
+import { inicializarPublicarSola } from './modulos/publicar-sola.js';
 import { inicializarAsistente } from './modulos/asistente.js';
 import { inicializarFacturador } from './modulos/facturador.js';
 import { inicializarSesion } from './core/sesion.js';
@@ -74,6 +75,7 @@ export async function iniciarSistema() {
   inicializarImportarLista();
   inicializarDuplicados();
   inicializarFotosFaltantes();
+  inicializarPublicarSola();
   inicializarAsistente();
   inicializarFacturador();
   inicializarSesion();

@@ -10,6 +10,7 @@ import { esc, showToast, requiereDuenoDelLocal } from '../core/interfaz.js';
 import { setSyncDot } from '../core/datos.js';
 import { listarFotos, subirFoto } from '../core/fotos.js';
 import { FOTOS_BASE } from '../../shared/sitio.js';
+import { selloDe } from '../../shared/publicar-sola.js';
 import { updateDoc, doc, setDoc, getDocFromServer, getDocsFromServer } from 'firebase/firestore';
 import { kbUltimaLista, kbFecha, PROVEEDORES_BASE } from './conocimiento.js';
 import { msDe } from './instagram.js';
@@ -310,7 +311,7 @@ function asegurarIdsDeLista() {
     if (paso) Object.assign(cambios, { catalogoIncluidos: paso.catalogoIncluidos, catalogoAjustes: paso.catalogoAjustes, catalogoNotas: paso.catalogoNotas, catalogoMeta: paso.catalogoMeta });
     await setDoc(contextoApp.cfgDoc, contextoApp.withUser(cambios), { merge: true });
     Object.assign(contextoApp.cfg, cambios);
-    if (paso?.separados) showToast(`Las listas ahora muestran cada capacidad por separado: ${paso.separados} producto${paso.separados === 1 ? '' : 's'} más. Revisá y publicá.`);
+    if (paso?.separados) showToast(`Las listas ahora muestran cada capacidad por separado: ${paso.separados} producto${paso.separados === 1 ? '' : 's'} más. ${avisoDePublicar('Revisá y publicá.', 'La tienda se actualiza sola.')}`);
   })()
     .catch(e => { console.warn('ids de lista sin pasar:', e.message); proximoIntento = Date.now() + 15_000; })
     .finally(() => { pasandoIds = false; if (idsDeListaAlDia() && contextoApp.currentPage === 'catalogo') renderCatalogo(); });
@@ -392,6 +393,79 @@ export async function publicarCobro() {
 }
 
 const productosEnTienda = () => contextoApp.puedeAdministrarLocal && Array.isArray(contextoApp.catPublicado?.productos) ? contextoApp.catPublicado.productos.filter(Boolean) : [];
+
+/** Los datos del local que viajan en lo publicado: la tienda arma con ellos el pie y el WhatsApp. */
+const localPublico = () => ({
+  nombre: contextoApp.cfg.localNombre || 'MarplaCity',
+  direccion: contextoApp.cfg.direccion || contextoApp.conoc.direccion || '',
+  horarios: contextoApp.conoc.horarios || '',
+  whatsapp: (contextoApp.cfg.localTel || '').replace(/\D/g, ''),
+});
+
+/**
+ * Lo que iría hoy a la tienda comparado con lo publicado: `{ salen, ahora, antes, alDia,
+ * publicados }`. `ahora` y `antes` son textos que solo sirven para comparar (productos,
+ * orden de las categorías y datos del local; las reglas de cobro viajan aparte, con
+ * `publicarCobro`). Lo usan el cartel de "hay cambios sin publicar" y Publicar sola.
+ */
+export function estadoDeLaTienda() {
+  const salen = catalogoCandidatos().filter(p => p._sale).map(productoPublicado);
+  const ahora = canon(salen) + canon(ordenCategorias()) + canon(localPublico());
+  const pub = contextoApp.catPublicado;
+  const yaEstan = pub ? (pub.productos || []).filter(Boolean) : [];
+  const antes = pub ? canon(yaEstan.map(productoPublicado)) + canon(pub.categorias || []) + canon(pub.local || {}) : '';
+  return { salen, ahora, antes, alDia: !!pub && ahora === antes, publicados: yaEstan.length };
+}
+
+/**
+ * Cómo termina un aviso de "guardado": con Publicar sola activada no hay que tocar nada,
+ * y decirle al dueño que publique sería mandarlo a hacer lo que ya se hace solo.
+ */
+export const avisoDePublicar = (aMano, sola = 'se publica sola en unos segundos') => (contextoApp.estadoPublicarSola?.().activa ? sola : aMano);
+
+/** Si las listas de proveedores ya se confirmaron con el servidor (o no hay ninguna): sin eso no se publica. */
+export const listasConfirmadas = () => idsDeListaAlDia() || !ofertasDeListas().length;
+
+// Una publicación por vez, la pida el botón o Publicar sola.
+let PUBLICANDO = false;
+export const publicando = () => PUBLICANDO;
+/** Corre `tarea` con la publicación tomada; si ya hay una en curso no hace nada y devuelve false. */
+export async function conLaPublicacionTomada(tarea) {
+  if (PUBLICANDO) return false;
+  PUBLICANDO = true;
+  try { await tarea(); } finally { PUBLICANDO = false; }
+  return true;
+}
+
+/**
+ * Las miniaturas de la tienda se ven todas del mismo tamaño: mide la foto principal de lo
+ * que todavía no se midió. Si no se puede, se publica igual.
+ */
+export async function medirMiniaturas() {
+  try { await asegurarCajasDeFotos(); } catch (e) { console.warn('miniaturas sin medir:', e.message); }
+}
+
+/**
+ * Escribe la tienda con lo que hay en este momento. Devuelve cuántos productos salieron;
+ * lanza si Firestore rechaza la escritura. No pregunta ni avisa nada: eso es de quien llama.
+ */
+export async function escribirTienda() {
+  const salen = catalogoCandidatos().filter(p => p._sale).map(productoPublicado);
+  await setDoc(contextoApp.catalogoDoc, contextoApp.withUser({
+    productos: salen,
+    actualizado: new Date().toISOString(),
+    // Con qué versión del sistema se publicó: un dispositivo con una más vieja no publica solo encima.
+    version: selloDe(document.querySelector('.logo-version')?.textContent),
+    local: localPublico(),
+    // Lo que la página necesita para armar el pedido. El dólar y los recargos también
+    // se actualizan solos al guardarlos (publicarCobro), sin volver a publicar.
+    categorias: ordenCategorias(),
+    cobro: reglasDeCobro()
+  }), {
+    merge: false
+  });
+  return salen.length;
+}
 /**
  * Qué pasa con un producto en la tienda, comparando con lo último publicado:
  *   tienda     está en la tienda, al día
@@ -477,15 +551,23 @@ export function renderCatalogo() {
 
   // ¿Lo que se ve en la página coincide con lo que hay ahora?
   const el = document.getElementById('cat-estado');
+  // Publicar sola (modulos/publicar-sola.js): si está activada y si algo la frena.
+  const sola = contextoApp.estadoPublicarSola ? contextoApp.estadoPublicarSola() : { activa: false, freno: '' };
+  document.getElementById('cat-auto').checked = sola.activa;
+  document.getElementById('cat-bajada').textContent = sola.activa
+    ? 'Tu tienda online. Lo que cambiás acá se publica solo a los pocos segundos.'
+    : 'Tu tienda online. Lo que cambiás acá se publica cuando tocás el botón.';
   if (!contextoApp.puedeAdministrarLocal) {
     el.innerHTML = '<div class="proveedor-alerta alerta-atencion">Esta cuenta administra sus propios productos. El catálogo publicado pertenece a otra cuenta.</div>';
   } else if (!contextoApp.catPublicado) {
     el.innerHTML = '<div class="proveedor-alerta alerta-atencion">Todavía no publicaste nunca. La tienda no muestra nada hasta que lo hagas.</div>';
   } else {
-    const ahora = canon(salen.map(productoPublicado)) + canon(ordenCategorias());
-    const antes = canon((contextoApp.catPublicado.productos || []).filter(Boolean).map(productoPublicado)) + canon(contextoApp.catPublicado.categorias || []);
+    const tienda = estadoDeLaTienda();
     const cuando = contextoApp.catPublicado.actualizado ? new Date(contextoApp.catPublicado.actualizado).toLocaleString('es-AR') : '';
-    el.innerHTML = ahora === antes ? `<div class="proveedor-alerta">✅ La tienda está al día · ${salen.length} producto${salen.length === 1 ? '' : 's'} publicado${salen.length === 1 ? '' : 's'} · ${esc(cuando)}</div>` : `<div class="proveedor-alerta alerta-atencion">🔔 <b>Hay cambios sin publicar.</b> La tienda muestra lo de ${esc(cuando)}. Tocá Publicar para actualizarla.</div>`;
+    el.innerHTML = tienda.alDia ? `<div class="proveedor-alerta">✅ La tienda está al día · ${salen.length} producto${salen.length === 1 ? '' : 's'} publicado${salen.length === 1 ? '' : 's'} · ${esc(cuando)}${sola.activa ? ' · se publica sola' : ''}</div>`
+      : !sola.activa ? `<div class="proveedor-alerta alerta-atencion">🔔 <b>Hay cambios sin publicar.</b>${cuando ? ` La tienda muestra lo de ${esc(cuando)}.` : ''} Tocá Publicar para actualizarla.</div>`
+      : sola.freno ? `<div class="proveedor-alerta alerta-atencion">🔔 <b>Hay cambios sin publicar.</b> ${esc(sola.freno)}</div>`
+      : `<div class="proveedor-alerta alerta-atencion">⏳ <b>Hay cambios sin publicar:</b> se publican solos en unos segundos.${cuando ? ` La tienda muestra lo de ${esc(cuando)}.` : ''}</div>`;
   }
   if (contextoApp.catVista === 'categorias') {
     renderCategoriasCatalogo();
@@ -603,8 +685,8 @@ export function renderFichaCatalogo() {
   document.getElementById('cat-panel-sub').textContent = [p._origen, p.precioUSD ? contextoApp.fmtUSD(p.precioUSD) : 'sin precio', subCatalogo(p)].filter(Boolean).join(' · ');
   const TEXTO_PUB = {
     tienda: '✅ Está en la tienda, al día.',
-    nuevo: '🔔 Marcado para la tienda, pero todavía no publicado: tocá Publicar ahora.',
-    cambio: '🔔 Está en la tienda con datos viejos: tocá Publicar ahora para actualizarla.',
+    nuevo: '🔔 Marcado para la tienda, pero todavía no publicado: ' + avisoDePublicar('tocá Publicar ahora.', 'sale solo en unos segundos.'),
+    cambio: '🔔 Está en la tienda con datos viejos: ' + avisoDePublicar('tocá Publicar ahora para actualizarla.', 'se actualiza sola en unos segundos.'),
     sacar: '⚠️ Está en la tienda pero ya no califica: se saca al publicar.',
     sinprecio: 'Sin precio de venta, no se puede publicar. Cargalo donde está el producto.',
     eliminado: 'No está en la tienda.',
@@ -1407,7 +1489,7 @@ export function inicializarCatalogo() {
       merge: true
     }).then(() => {
       const p = catalogoCandidatos().find(x => x.id === id);
-      showToast(p && estadoPublicacion(p) === 'tienda' ? 'Guardado ✓ — publicá para que se vea en la tienda' : 'Guardado ✓');
+      showToast(p && estadoPublicacion(p) === 'tienda' ? `Guardado ✓ — ${avisoDePublicar('publicá para que se vea en la tienda', 'llega a la tienda en unos segundos')}` : 'Guardado ✓');
     }).catch(e => showToast('No se guardó: ' + e.message, true));
   };
 
@@ -1493,7 +1575,7 @@ export function inicializarCatalogo() {
     const propio = Number.isFinite(n) && n > 0 && !(p && n === p._precioOrigen) ? Math.round(n) : '';
     window.ajusteCatalogo(id, 'precioUSD', propio);
     renderFichaCatalogo();
-    showToast(propio ? `Precio en la tienda: ${contextoApp.fmtUSD(propio)} ✓ — publicá para que se vea` : 'Vuelve el precio de la fuente');
+    showToast(propio ? `Precio en la tienda: ${contextoApp.fmtUSD(propio)} ✓ — ${avisoDePublicar('publicá para que se vea', 'llega en unos segundos')}` : 'Vuelve el precio de la fuente');
   };
   window.abrirTiendaPublica = () => window.open(contextoApp.LINK_CATALOGO, '_blank');
 
@@ -1505,7 +1587,7 @@ export function inicializarCatalogo() {
     contextoApp.cfg.catalogoUnificados = unificados;
     try {
       await updateDoc(contextoApp.cfgDoc, { catalogoUnificados: unificados });
-      showToast('Precio actualizado ✓ — publicá para que se vea en la tienda');
+      showToast(`Precio actualizado ✓ — ${avisoDePublicar('publicá para que se vea en la tienda', 'llega a la tienda en unos segundos')}`);
     } catch (e) { showToast('No se guardó: ' + e.message, true); }
     renderCatalogo();
     renderFichaCatalogo();
@@ -1922,7 +2004,7 @@ export function inicializarCatalogo() {
     }
     contextoApp.catSeleccion.clear();
     renderCatalogo();
-    showToast(`${hechas} descripción${hechas === 1 ? '' : 'es'} escrita${hechas === 1 ? '' : 's'} ✓ — publicá para que salgan en la tienda`);
+    showToast(`${hechas} descripción${hechas === 1 ? '' : 'es'} escrita${hechas === 1 ? '' : 's'} ✓ — ${avisoDePublicar('publicá para que salgan en la tienda', 'salen en la tienda en unos segundos')}`);
   };
 
   /** Sacar una foto de un producto. El archivo queda en la carpeta, sin asignar (pestaña Fotos). */
@@ -2183,49 +2265,32 @@ Devolvé SOLO un JSON array, sin texto ni backticks, un objeto por archivo:
   };
   window.publicarCatalogo = async function () {
     if (!requiereDuenoDelLocal()) return;
-    if (!idsDeListaAlDia() && ofertasDeListas().length) {
+    if (!listasConfirmadas()) {
       showToast('Todavía no pude confirmar las listas con el servidor (¿sin conexión?): probá de nuevo en unos segundos', true);
       return;
     }
     const btn = document.getElementById('btn-cat-publicar');
-    if (btn.disabled) return;   // ya hay una publicación en curso
-    btn.disabled = true;
-    // Las miniaturas de la tienda se ven todas del mismo tamaño: se mide la foto principal
-    // de lo que todavía no se midió. Si no se puede, se publica igual.
-    btn.textContent = 'Midiendo fotos…';
-    try { await asegurarCajasDeFotos(); } catch (e) { console.warn('miniaturas sin medir:', e.message); }
-    const salen = catalogoCandidatos().filter(p => p._sale).map(productoPublicado);
-    if (!salen.length && !confirm('No hay ningún equipo para publicar.\n\nLa página va a quedar vacía. ¿Seguro?')) {
-      btn.disabled = false;
-      btn.textContent = '🌐 Publicar';
-      return;
-    }
-    btn.textContent = 'Publicando…';
-    setSyncDot('syncing');
-    try {
-      await setDoc(contextoApp.catalogoDoc, contextoApp.withUser({
-        productos: salen,
-        actualizado: new Date().toISOString(),
-        local: {
-          nombre: contextoApp.cfg.localNombre || 'MarplaCity',
-          direccion: contextoApp.cfg.direccion || contextoApp.conoc.direccion || '',
-          horarios: contextoApp.conoc.horarios || '',
-          whatsapp: (contextoApp.cfg.localTel || '').replace(/\D/g, '')
-        },
-        // Lo que la página necesita para armar el pedido. El dólar y los recargos también
-        // se actualizan solos al guardarlos (publicarCobro), sin volver a publicar.
-        categorias: ordenCategorias(),
-        cobro: reglasDeCobro()
-      }), {
-        merge: false
-      });
-      showToast(`Catálogo publicado ✓ — ${salen.length} producto${salen.length === 1 ? '' : 's'}`);
-    } catch (e) {
-      showToast('Error al publicar: ' + e.message, true);
-      setSyncDot('error');
-    }
-    btn.disabled = false;
-    btn.textContent = '🌐 Publicar';
+    // Si ya hay una publicación en curso (del botón o de Publicar sola), no se pisa.
+    await conLaPublicacionTomada(async () => {
+      btn.disabled = true;
+      btn.textContent = 'Midiendo fotos…';
+      try {
+        await medirMiniaturas();
+        if (!catalogoCandidatos().some(p => p._sale) && !confirm('No hay ningún equipo para publicar.\n\nLa página va a quedar vacía. ¿Seguro?')) return;
+        btn.textContent = 'Publicando…';
+        setSyncDot('syncing');
+        try {
+          const n = await escribirTienda();
+          showToast(`Catálogo publicado ✓ — ${n} producto${n === 1 ? '' : 's'}`);
+        } catch (e) {
+          showToast('Error al publicar: ' + e.message, true);
+          setSyncDot('error');
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '🌐 Publicar';
+      }
+    });
   };
 
   // ══ Asistente ════════════════════════════════════════════════
