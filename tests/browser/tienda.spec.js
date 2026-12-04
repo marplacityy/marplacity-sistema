@@ -113,6 +113,14 @@ test('al volver de un producto la tienda queda donde se la dejó', async ({ page
   const antes = await lugar();
   expect(antes.alto).toBeGreaterThan(300);
   expect(antes.fila).toBeGreaterThan(50);
+  // "El mismo lugar" es la misma fila deslizada igual y la página a la misma altura, con
+  // unos píxeles de margen: cuando termina de cargar una letra o una foto más arriba, el
+  // navegador corrige la altura para que lo que se mira no se mueva (en CI fueron 3 px, y
+  // comparar al píxel frenó dos publicaciones). Volver arriba de todo son más de mil.
+  const dondeEstaba = async desde => {
+    await expect.poll(async () => (await lugar()).fila).toBe(desde.fila);
+    await expect.poll(async () => Math.abs((await lugar()).alto - desde.alto)).toBeLessThanOrEqual(12);
+  };
 
   // Con "atrás" del celular.
   await tarjeta.click();
@@ -120,22 +128,15 @@ test('al volver de un producto la tienda queda donde se la dejó', async ({ page
   expect(await page.evaluate(() => scrollY)).toBe(0);
   await page.goBack();
   await expect(page.locator('.seccion').first()).toBeVisible();
-  await expect.poll(lugar).toEqual(antes);
+  await dondeEstaba(antes);
 
   // Con el link "Volver a la tienda": es lo mismo que atrás, no una entrada más del historial.
-  // El lugar se vuelve a medir antes de salir: para hacer clic, Playwright puede correr la
-  // página unos píxeles hasta dejar la tarjeta entera a la vista, y lo que la tienda
-  // guarda es dónde estaba al salir (en CI eran 3 px y la comparación con `antes` fallaba).
-  await tarjeta.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(400);
-  const alSalir = await lugar();
-  expect(Math.abs(alSalir.alto - antes.alto)).toBeLessThan(40);
   await tarjeta.click();
   await expect(page.locator('#ficha')).toBeVisible();
   const largo = await page.evaluate(() => history.length);
   await page.locator('.volver').click();
   await expect(page.locator('.seccion').first()).toBeVisible();
-  await expect.poll(lugar).toEqual(alSalir);
+  await dondeEstaba(antes);
   expect(await page.evaluate(() => history.length)).toBe(largo);
 
   // Lo buscado también vuelve.
