@@ -123,12 +123,19 @@ test('al volver de un producto la tienda queda donde se la dejó', async ({ page
   await expect.poll(lugar).toEqual(antes);
 
   // Con el link "Volver a la tienda": es lo mismo que atrás, no una entrada más del historial.
+  // El lugar se vuelve a medir antes de salir: para hacer clic, Playwright puede correr la
+  // página unos píxeles hasta dejar la tarjeta entera a la vista, y lo que la tienda
+  // guarda es dónde estaba al salir (en CI eran 3 px y la comparación con `antes` fallaba).
+  await tarjeta.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  const alSalir = await lugar();
+  expect(Math.abs(alSalir.alto - antes.alto)).toBeLessThan(40);
   await tarjeta.click();
   await expect(page.locator('#ficha')).toBeVisible();
   const largo = await page.evaluate(() => history.length);
   await page.locator('.volver').click();
   await expect(page.locator('.seccion').first()).toBeVisible();
-  await expect.poll(lugar).toEqual(antes);
+  await expect.poll(lugar).toEqual(alSalir);
   expect(await page.evaluate(() => history.length)).toBe(largo);
 
   // Lo buscado también vuelve.
