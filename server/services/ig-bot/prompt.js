@@ -616,6 +616,28 @@ function renglonDeProducto(p, n, fotos) {
 }
 
 /**
+ * Cómo le dicen los clientes a lo que en el catálogo tiene otro nombre. Va pegado a los
+ * datos, como las demás reglas del catálogo: así vale también con el prompt editado
+ * desde el sistema.
+ *
+ * Pasó el 5/12/2026: en un chat preguntaron por la "base" / el "cubito" y el bot no lo
+ * relacionó con el "20W Power Adapter", que estaba publicado. Juni: "eso es el 20w power
+ * adapter, que sí tenés y está cargado en la tienda, y también es original". Lo de
+ * "original" se dice solo de los Power Adapter que estén publicados en ese momento.
+ */
+function bloqueComoLeDicen(productos) {
+  const adaptadores = productos.map(nombreParaElBot).filter(n => /\bpower adapter\b/i.test(n));
+  const hoy = adaptadores.length
+    ? ` Lo tenés publicado: ${[...new Set(adaptadores)].join(', ')}. Es el original de Apple: decilo cuando lo ofrezcas.`
+    : '';
+  return `### CÓMO LE DICEN LOS CLIENTES
+
+El cliente no usa el nombre del catálogo. Antes de averiguar o de decir que algo no está, fijate si lo que pide no está acá abajo con otro nombre:
+
+- "cubito", "base", "cabezal", "fuente" o "enchufe" del cargador: es la parte del cargador que va a la pared, sin el cable. En el catálogo es el "Power Adapter".${hoy}`;
+}
+
+/**
  * El catálogo: lo que está publicado en la tienda web, que es lo único que el bot sabe de
  * productos y precios (pedido de Juni, 22/11/2026). Antes veía el stock, el inventario y
  * la lista de cada proveedor por separado; ahora ve lo mismo que el cliente en la tienda:
@@ -671,6 +693,8 @@ CUÁNDO: el link NO va de entrada.
 - Un solo link por respuesta, y una sola vez por producto en toda la conversación: si en el historial ya está el link de ese producto, no lo repitas.
 - Nunca escribas vos una dirección web ni armes un link: solo la marca con el número.
 - Mandar el link no es prometer nada: el chat sigue siendo tuyo, no pongas paso_a_humano por eso.
+
+${bloqueComoLeDicen(productos)}
 
 ${categorias.map(c => `### ${c}\n${porCategoria.get(c).join('\n')}`).join('\n\n')}`;
 }
