@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { itemsDeListaEcommodo, parseProductsDeterministic } from '../src/shared/lista-ecommodo.js';
 import { resultadosDeDuckDuckGo, resultadosDeBing, fotoDeTienda, primerAsin, fotosDePaginaAmazon } from '../server/services/tienda/fotos-ecommodo.js';
-import { elegirImagenes, nombreParaAmazon, consultaDeFoto, consultasDeFoto, candidatasDeResultados, candidatosDeFotos, fichaDeNotebook, textoDePagina, esPaginaDeListado, productoDePagina } from '../server/services/tienda/fotos.js';
+import { elegirImagenes, nombreParaAmazon, consultaDeFoto, consultasDeFoto, colorDeFoto, candidatasDeResultados, candidatosDeFotos, fichaDeNotebook, textoDePagina, esPaginaDeListado, productoDePagina } from '../server/services/tienda/fotos.js';
 
 test('el lector de Ecommodo lee una lista de WhatsApp sin IA', () => {
   const items = itemsDeListaEcommodo(`🍎 IPHONE SELLADOS 🍎
@@ -91,6 +91,77 @@ test('la búsqueda sale del título que armó la IA, sin la capacidad ni lo que 
   assert.equal(consultaDeFoto({ nombre: "Accesorio Magic Keyboard Folio 11'' White (For A16)" }), "Magic Keyboard Folio 11'' White");
   assert.equal(consultaDeFoto({ nombre: 'iPhone 16 Black // SIM + eSIM', gb: '128gb' }), 'iPhone 16 Black');
   assert.equal(consultaDeFoto({}), '');
+});
+
+test('un reloj se busca con su caja y su malla, sin repetirlas, y solo se confirma la foto de esa malla', async () => {
+  // La IA titula con la malla entre paréntesis (que la búsqueda saca) y el color ya trae la
+  // caja: antes salía "…Black Titanium Black Titanium Burgundy", sin "Alpine Loop".
+  assert.equal(consultaDeFoto({ nombre: 'Apple Watch Ultra 4 49mm', titulo: 'Apple Watch Ultra 4 49mm Black Titanium (Burgundy Alpine Loop)', color: 'Black Titanium Burgundy Alpine Loop' }),
+    'Apple Watch Ultra 4 49mm Black Titanium Burgundy Alpine Loop');
+  assert.equal(consultaDeFoto({ nombre: 'Apple Watch Ultra 4 49mm', titulo: 'Apple Watch Ultra 4 49mm Black Titanium (Black Ocean Band)', color: 'Black Titanium Black Ocean Band' }),
+    'Apple Watch Ultra 4 49mm Black Titanium Black Ocean Band');
+  // Lo que el título ya dice entero no se suma, y un color común se suma como siempre.
+  assert.equal(consultaDeFoto({ nombre: 'Watch S12 46mm Dark Bronze - Olive SB M/L', titulo: 'Apple Watch Series 12 46mm Dark Bronze Sport Band Olive (M/L)', color: 'Dark Bronze - Olive Sport Band' }),
+    'Apple Watch Series 12 46mm Dark Bronze Sport Band Olive');
+  assert.equal(consultaDeFoto({ nombre: 'iPhone 17 Pro', titulo: 'Apple iPhone 17 Pro 256GB', color: 'Blue Titanium' }), 'Apple iPhone 17 Pro Blue Titanium');
+  // "Aluminium" y "SportBand", como los escriben algunas listas, van como los titula una tienda.
+  assert.equal(nombreParaAmazon('Light Gold Aluminium Sand SportBand S/M'), 'Light Gold Aluminum Sand Sport Band');
+
+  // De una lista el reloj llega con todo en el nombre y el campo del color vacío: el color
+  // es la caja y la malla. Con el campo cargado vale el campo; lo que no es un reloj no cambia.
+  const ultra = { nombre: 'Watch Ultra 4 49mm Black - Translucent Black Ocean Band - MJAY4', titulo: 'Apple Watch Ultra 4 49mm Black (Translucent Black Ocean Band)', color: '' };
+  assert.equal(colorDeFoto(ultra), 'Black - Translucent Black Ocean Band');
+  assert.equal(colorDeFoto({ nombre: 'Watch S12 46mm Black SB M/L - MJEL4LS' }), 'Black Sport Band');
+  assert.equal(colorDeFoto({ nombre: 'Apple Watch Ultra 4 49mm', color: 'Black Titanium Black Ocean Band' }), 'Black Titanium Black Ocean Band');
+  assert.equal(colorDeFoto({ nombre: 'Apple Watch SE 3 Gen 40mm + Cell' }), '');
+  assert.equal(colorDeFoto({ nombre: 'JBL Flip 7' }), '');
+  assert.equal(colorDeFoto({}), '');
+  assert.equal(consultaDeFoto({ ...ultra, color: colorDeFoto(ultra) }), 'Apple Watch Ultra 4 49mm Black Translucent Black Ocean Band');
+
+  // Las tiendas contestan con ese reloj en varias mallas y con una funda para él: se confirma
+  // solo la malla pedida, y la funda no es el reloj.
+  const foto = n => `https://pisces.bbystatic.com/image2/BestBuy_US/images/products/${n}.jpg;maxHeight=640;maxWidth=550`;
+  const deBestBuy = [
+    { title: 'Apple Watch Ultra 4 (GPS + Cellular) 49mm Titanium Case with ...', thumbnail: foto('negra'), pagina: 'https://www.bestbuy.com/product/apple-watch-ultra-4-gps-cellular-49mm-black-titanium-case-with-translucent-black-ocean-band-black/JJGCQPR88C' },
+    { title: 'Apple Watch Ultra 4 GPS + Cellular 49mm Black Titanium Case with ...', thumbnail: foto('bordo'), pagina: 'https://www.bestbuy.com/product/apple-watch-ultra-4-gps-cellular-49mm-black-titanium-case-with-burgundy-trail-loop-m-l-black/JCQ6HW554G' },
+    { title: 'Apple Watch Ultra 4 (GPS + Cellular) 49mm Titanium Case with ...', thumbnail: foto('gris'), pagina: 'https://www.bestbuy.com/product/apple-watch-ultra-4-gps-cellular-49mm-titanium-case-with-translucent-gray-ocean-band-medium/JJGCQPR8CP' },
+    { title: 'elkson for 49mm Apple Watch Ultra 4/3/2 Bumper Case with Screen Protector', thumbnail: 'https://m.media-amazon.com/images/I/funda.jpg', pagina: 'https://www.amazon.com/elkson-Bumper/dp/B0CD7F58HY' },
+  ];
+  const m = d => ` m="${JSON.stringify(d).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`;
+  const enBing = r => `<a class="iusc"${m({ murl: r.thumbnail, t: r.title, purl: r.pagina })}>`;
+  const fetchReal = globalThis.fetch;
+  const pedidos = [];
+  globalThis.fetch = async direccion => {
+    const u = new URL(String(direccion));
+    if (u.hostname !== 'www.bing.com') return { ok: false, status: 403, text: async () => '', json: async () => ({}) };   // DuckDuckGo y Amazon no contestan
+    const q = u.searchParams.get('q'), primera = !Number(u.searchParams.get('first'));
+    pedidos.push(q);
+    const filas = !primera ? [] : / bestbuy$/.test(q) ? deBestBuy.slice(0, 3) : / amazon$/.test(q) ? deBestBuy.slice(3) : [];
+    return { ok: true, status: 200, text: async () => `<ul>${filas.map(enBing).join('')}</ul>` };
+  };
+  try {
+    const r = await candidatosDeFotos({}, ultra);
+    assert.equal(r.color, 'Black - Translucent Black Ocean Band', 'el sistema recibe el color que se pidió confirmar');
+    assert.equal(r.consulta, 'Apple Watch Ultra 4 49mm Black Translucent Black Ocean Band');
+    assert.ok(pedidos.length && pedidos.every(q => q.includes('Translucent Black Ocean Band')), 'la malla va en la búsqueda: ' + pedidos[0]);
+    const porFoto = Object.fromEntries(r.candidatos.map(c => [c.url.replace(/^.*\/(\w+)\.jpg.*$/, '$1'), c.color]));
+    assert.deepEqual(porFoto, { negra: true, bordo: false, gris: false }, 'solo la malla pedida queda confirmada, y la funda no entra');
+    // Con el color en su campo da lo mismo.
+    const conCampo = await candidatosDeFotos({}, { nombre: 'Apple Watch Ultra 4 49mm', titulo: 'Apple Watch Ultra 4 49mm Black (Translucent Black Ocean Band)', color: 'Black - Translucent Black Ocean Band' });
+    assert.deepEqual(conCampo.candidatos.map(c => c.color), r.candidatos.map(c => c.color));
+  } finally {
+    globalThis.fetch = fetchReal;
+  }
+
+  // "Aluminium" en la lista y "Aluminum" en la tienda son la misma caja; y al revés, la
+  // página inglesa de Amazon que dice "Aluminium".
+  const dorado = [
+    { title: 'Apple Watch Series 12 (GPS) 42mm Aluminum Case with Sand S...', thumbnail: foto('dorado'), pagina: 'https://www.bestbuy.com/product/apple-watch-series-12-gps-42mm-aluminum-case-with-sand-sport-band-s-m-light-gold/JJGCQP9FS8' },
+    { title: 'Apple Watch Series 12 [GPS 42mm] Light Gold Aluminium Case with Sand Sport Band', thumbnail: 'https://m.media-amazon.com/images/I/ingles.jpg', pagina: 'https://www.amazon.co.uk/Apple-Watch/dp/B0HJB47DM6' },
+    { title: 'Apple Watch Series 12 (GPS) 42mm Aluminum Case with Black S...', thumbnail: foto('negro'), pagina: 'https://www.bestbuy.com/product/apple-watch-series-12-gps-42mm-aluminum-case-with-black-sport-band-s-m-jet-black/JJGCQP9FS9' },
+  ];
+  assert.deepEqual(candidatasDeResultados(dorado, { nombre: 'Apple Watch S12 42mm', titulo: 'Apple Watch Series 12 42mm Light Gold Aluminium Sand SportBand (S/M)', color: 'Light Gold Aluminium Sand SportBand S/M' }).map(c => c.color),
+    [true, true, false]);
 });
 
 test('las candidatas son del modelo pedido aunque el título venga en castellano, con el chip o cortado', () => {

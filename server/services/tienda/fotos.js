@@ -26,7 +26,7 @@
  */
 
 import { FOTOS_BUCKET, FOTOS_CARPETA } from '../../../src/shared/sitio.js';
-import { esPalabraDeColor } from '../../../src/shared/catalogo.js';
+import { esPalabraDeColor, separarReloj } from '../../../src/shared/catalogo.js';
 import { buscarComoEcommodo, fotoDeTienda } from './fotos-ecommodo.js';
 
 const SERP = 'https://serpapi.com/search.json';
@@ -72,6 +72,7 @@ export function nombreParaAmazon(nombre) {
     .replace(/\b(con|with)\s+e?sim\b|\be?sim\b/gi, ' ') // "con SIM", "SIM + eSIM": la foto es la misma
     .replace(/(?<!galaxy\s)\bwatch\s+s(\d{1,2})\b/gi, 'Apple Watch Series $1')   // "Watch S12", como lo escriben las listas
     .replace(/\bSB\b/g, 'Sport Band')
+    .replace(/\bsportband\b/gi, 'Sport Band')         // pegado, como lo escriben otras listas
     .replace(/[\u200b-\u200f\u2060\ufeff]/g, '')            // caracteres invisibles que traen las listas
     .replace(/\b(genuine|original|nuevo|nueva|sellado|sellada|caja cerrada)\b/gi, ' ')
     .replace(/\bserie\b/gi, 'Series')
@@ -79,7 +80,7 @@ export function nombreParaAmazon(nombre) {
     .replace(/\b[SML]\/[SML]\b/g, ' ')                // tallas de malla M/L, S/M
     .replace(/\b\d+\s?gb\s+ram\b/gi, ' ')             // "8GB RAM" no ayuda a encontrar la foto
     .replace(/\bram\b/gi, ' ')                        // ni "RAM 512gb", como lo escriben otras listas
-    .replace(/\baluminio\b/gi, 'Aluminum')
+    .replace(/\balumini(?:o|um)\b/gi, 'Aluminum')     // "Aluminio" y el "Aluminium" inglés: BestBuy y Amazon escriben "Aluminum"
     .replace(COLOR_ES, c => COLORES_EN[c.toLowerCase()])   // Amazon titula en inglés: "Azul" → "Blue"
     .replace(/\blavander\b/gi, 'Lavender')            // como lo escribe Amazon
     .replace(/\(\s*usb\s*-?\s*c\s*\)/gi, ' USB-C ')    // "( USB - C )" → "USB-C"
@@ -190,6 +191,7 @@ const COLOR_EN_CASTELLANO = {
   yellow: ['amarillo'], orange: ['naranja'], midnight: ['medianoche'], starlight: ['estelar'], titanium: ['titanio'], desert: ['desierto'],
   graphite: ['grafito'], lavender: ['lavanda'], sage: ['salvia'], teal: ['azulado', 'turquesa'], ultramarine: ['ultramar', 'ultramarino'],
   deep: ['profundo', 'oscuro'], dark: ['oscuro'], light: ['claro'], sky: ['cielo', 'celeste'], space: ['espacial'],
+  aluminum: ['aluminium', 'aluminio'],   // la caja de un reloj: Amazon de Inglaterra y MercadoLibre la escriben a su manera
 };
 
 const sinAcentos = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -209,12 +211,37 @@ const esCapacidad = w => /^\d+(gb|tb)$/.test(w);
  * Black"): es como lo titula una tienda. Si el producto todavía no tiene título, del
  * nombre de la lista con su color. La capacidad no va: la foto de un equipo es la misma
  * en 128 que en 256, y con ella el buscador devuelve menos. Hasta diez palabras.
+ *
+ * El color se suma si el nombre no lo dice ya, y sin repetir lo que el nombre trae al
+ * final: la IA titula un reloj con la malla entre paréntesis ("Apple Watch Ultra 4 49mm
+ * Black Titanium (Burgundy Alpine Loop)"), que acá se saca, y su color es "Black Titanium
+ * Burgundy Alpine Loop". Pegados enteros daban "…Black Titanium Black Titanium Burgundy":
+ * la caja dos veces y la malla cortada por el tope de palabras.
  */
 export function consultaDeFoto({ nombre, titulo, color } = {}) {
-  const base = nombreParaAmazon(titulo || nombre).split(' ').filter(w => w && !esCapacidad(w.toLowerCase())).join(' ');
-  const elColor = nombreParaAmazon(color);
-  const yaLoDice = elColor && palabrasDe(elColor).every(w => palabrasDe(base).includes(w));
-  return [base, yaLoDice ? '' : elColor].join(' ').split(' ').filter(Boolean).slice(0, 10).join(' ');
+  const base = nombreParaAmazon(titulo || nombre).split(' ').filter(w => w && !esCapacidad(w.toLowerCase()));
+  const delColor = nombreParaAmazon(color).split(' ').filter(Boolean);
+  const dichas = palabrasDe(base.join(' '));
+  const yaLoDice = palabrasDe(delColor.join(' ')).every(w => dichas.includes(w));
+  const iguales = (a, b) => a.every((w, i) => sinAcentos(w) === sinAcentos(b[i]));
+  let repite = Math.min(base.length, delColor.length);
+  while (repite > 0 && !iguales(base.slice(-repite), delColor.slice(0, repite))) repite--;
+  return [...base, ...(yaLoDice ? [] : delColor.slice(repite))].slice(0, 10).join(' ');
+}
+
+/**
+ * El color con el que se busca y se confirma la foto de un producto. Exportado para el test.
+ *
+ * Casi siempre es el de su campo. Un reloj de una lista trae la caja y la malla en el
+ * nombre ("Watch Ultra 4 49mm Black - Translucent Black Ocean Band - MJAY4") y el campo
+ * vacío: sin color no había nada que confirmar, así que se marcaban solas fotos de
+ * cualquier malla, y la búsqueda salía sin la malla porque la IA la titula entre
+ * paréntesis (lo vio Juni el 5/12/2026: los Ultra 4 quedaron sin foto). Para ese reloj el
+ * color es lo que la tienda muestra para elegir: la caja y la malla (`separarReloj`).
+ */
+export function colorDeFoto({ nombre, color } = {}) {
+  const delCampo = String(color || '').trim();
+  return delCampo || separarReloj(nombre, '')?.color || '';
 }
 
 /**
@@ -260,10 +287,10 @@ const ES_PAQUETE = /\b(bundle|combo)\b/;
 
 /**
  * Si un título dice ser PARA el equipo buscado ("TALLYOO for MacBook Air 15 inch Case",
- * "Batería para Acer Aspire"): es un accesorio suyo, se llame como se llame. `marca` es la
- * primera palabra del modelo.
+ * "Batería para Acer Aspire", "elkson for 49mm Apple Watch Ultra Bumper Case"): es un
+ * accesorio suyo, se llame como se llame. `marca` es la primera palabra del modelo.
  */
-const esParaElEquipo = (titulo, marca) => /^[a-z0-9]+$/.test(marca || '') && new RegExp(`\\b(for|para|fits|compatible with|compatible con)\\s+(?:(?:the|new|apple|el|la|los|las|nuevo|nueva)\\s+)*${marca}\\b`).test(titulo);
+const esParaElEquipo = (titulo, marca) => /^[a-z0-9]+$/.test(marca || '') && new RegExp(`\\b(for|para|fits|compatible with|compatible con)\\s+(?:(?:the|new|apple|el|la|los|las|nuevo|nueva|\\d{2}\\s?mm)\\s+)*${marca}\\b`).test(titulo);
 
 // ── La página donde está la foto ─────────────────────────────
 //
@@ -531,9 +558,12 @@ const FOTOS_QUE_ALCANZAN = 4;
  * juntar las fotos que alcanzan; SerpApi solo si no trajo ninguna que sirva. `consulta`
  * es lo que se buscó, `motor` quién contestó y `fuentes` qué pasó con cada fuente
  * consultada (cuántas fotos trajo, o por qué no contestó), para mostrarlo cuando un
- * producto queda sin fotos.
+ * producto queda sin fotos. `color` es el que se buscó y se pidió confirmar (`colorDeFoto`):
+ * puede salir del nombre aunque el campo venga vacío, y el sistema lo necesita para no
+ * marcar solas las fotos que no lo nombran.
  */
-export async function candidatosDeFotos(env, { nombre, titulo, color, esAccesorio }) {
+export async function candidatosDeFotos(env, { nombre, titulo, color: delCampo, esAccesorio }) {
+  const color = colorDeFoto({ nombre, color: delCampo });
   const consultas = consultasDeFoto({ nombre, titulo, color });
   const opciones = { nombre, titulo, color, esAccesorio };
   // Las que el sistema puede elegir solo; `seguras`, sin contar las notebooks "parecidas".
@@ -560,7 +590,7 @@ export async function candidatosDeFotos(env, { nombre, titulo, color, esAccesori
   // Google Imágenes trae mucha basura para esto (lo vio Juni el 12/10/2026): queda apagado
   // salvo que FOTOS_GOOGLE sea "si". Lo manual de verdad es pegar el link de la foto.
   const google = env.FOTOS_GOOGLE === 'si' && consultas.length ? await buscarEnGoogleImagenes(env, consultas[0]).catch(e => { console.log('google imágenes', e.message); return []; }) : [];
-  return { consulta, motor: candidatos.length ? motor : '', fuentes, candidatos: [...candidatos, ...candidatosDeGoogle(google, opciones)] };
+  return { consulta, motor: candidatos.length ? motor : '', fuentes, color, candidatos: [...candidatos, ...candidatosDeGoogle(google, opciones)] };
 }
 
 /**

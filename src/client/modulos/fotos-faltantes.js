@@ -175,9 +175,12 @@ async function candidatasDe(p, titulo, { yaTiene = [], max = FOTOS_POR_PRODUCTO 
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(r.status === 404 ? 'el servicio tienda todavía no tiene la búsqueda (falta el deploy)' : d.error || `el Worker respondió ${r.status}`);
   const crudas = (Array.isArray(d.candidatos) ? d.candidatos : []).filter(x => x && /^(https:|data:image\/)/.test(String(x.url || ''))).slice(0, MAX_CANDIDATAS);
+  // Si había un color que confirmar: el del producto o el que el Worker sacó del nombre (un
+  // reloj de una lista trae la caja y la malla ahí, con el campo vacío).
+  const conColor = !!(p.color || d.color);
   const medidas = (await Promise.all(crudas.map(async x => {
     const m = await medirFoto(x.url);
-    return m && { url: x.url, fuente: String(x.fuente || ''), deOtroColor: !!p.color && x.color === false, deListado: !!x.listado, aproximada: !!x.aproximada, ...m };
+    return m && { url: x.url, fuente: String(x.fuente || ''), deOtroColor: conColor && x.color === false, deListado: !!x.listado, aproximada: !!x.aproximada, ...m };
   }))).filter(Boolean);
   // Con color cargado solo se eligen solas las fotos cuya página nombra ese color: mostrar
   // un teléfono azul con el cartel "Red" es peor que no mostrar nada. Tampoco las que
