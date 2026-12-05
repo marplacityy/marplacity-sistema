@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { itemsDeListaEcommodo, parseProductsDeterministic } from '../src/shared/lista-ecommodo.js';
 import { resultadosDeDuckDuckGo, resultadosDeBing, fotoDeTienda, primerAsin, fotosDePaginaAmazon } from '../server/services/tienda/fotos-ecommodo.js';
-import { elegirImagenes, nombreParaAmazon, consultaDeFoto, candidatasDeResultados, fichaDeNotebook, textoDePagina, esPaginaDeListado, productoDePagina } from '../server/services/tienda/fotos.js';
+import { elegirImagenes, nombreParaAmazon, consultaDeFoto, consultasDeFoto, candidatasDeResultados, candidatosDeFotos, fichaDeNotebook, textoDePagina, esPaginaDeListado, productoDePagina } from '../server/services/tienda/fotos.js';
 
 test('el lector de Ecommodo lee una lista de WhatsApp sin IA', () => {
   const items = itemsDeListaEcommodo(`🍎 IPHONE SELLADOS 🍎
@@ -128,14 +128,88 @@ test('las candidatas son del modelo pedido aunque el título venga en castellano
   assert.equal(candidatasDeResultados([{ title: 'Apple Magic Keyboard Folio for iPad (A16) - White', ...A('folio') }], { nombre: "Accesorio Magic Keyboard Folio 11'' White (For A16)" }).length, 1);
 });
 
+test('una notebook se busca por su código y por su ficha, nunca por el título de la IA', () => {
+  // El título de la IA es para el cliente y saca justo lo que identifica a la notebook: con
+  // él la búsqueda traía cualquier equipo de la marca y el filtro no dejaba pasar ninguno.
+  const acer = { nombre: 'Acer AG15-21PT-R0E2 AMD Ryzen 5 40 16GB RAM 15.6" FHD IPS Touch Windows 11', titulo: 'Notebook Acer Ryzen 5 16GB RAM 1TB 15.6" Touch Steam Blue', color: 'Steam Blue' };
+  assert.deepEqual(consultasDeFoto(acer), ['Acer AG15-21PT-R0E2', 'Acer AG15-21PT-R0E2 AMD Ryzen 5 40 15.6" FHD IPS Touch']);
+  // Con o sin título da lo mismo.
+  assert.deepEqual(consultasDeFoto({ ...acer, titulo: '' }), consultasDeFoto(acer));
+  // El código puede venir después de la línea, y lo que está entre paréntesis no se busca.
+  assert.deepEqual(consultasDeFoto({ nombre: 'Dell 15 DC15250 Intel Core 3 100U 8GB RAM 15.6" Windows 11 Home', color: 'Black' }),
+    ['Dell DC15250', 'Dell 15 DC15250 Intel Core 3 100U 15.6" Windows 11']);
+  assert.deepEqual(consultasDeFoto({ nombre: 'HP 16-BE0005CL (2 en 1) AMD Ryzen 5 220 8GB RAM 16" 2K Touch Windows 11', color: 'Gray' })[0], 'HP 16-BE0005CL');
+  // Si la ficha técnica vino en el título y no en el nombre, sale de ahí.
+  assert.deepEqual(consultasDeFoto({ nombre: 'Notebook Lenovo', titulo: 'Lenovo 83JT0047US Intel Core Ultra 7 256V 14" 2K Touch' }),
+    ['Lenovo 83JT0047US', 'Lenovo 83JT0047US Intel Core Ultra 7 256V 14" 2K Touch']);
+  // Todo lo demás lleva una sola consulta, la de siempre: el título de la IA si lo hay.
+  assert.deepEqual(consultasDeFoto({ nombre: 'iPhone 17 (SIM + eSIM)', titulo: 'Apple iPhone 17 256GB Black (SIM física + eSIM)', color: 'Black' }), ['Apple iPhone 17 Black']);
+  assert.deepEqual(consultasDeFoto({ nombre: 'MacBook Air M5 13"', color: 'Midnight' }), ['MacBook Air M5 13" Midnight']);
+  assert.deepEqual(consultasDeFoto({}), []);
+});
+
+test('la búsqueda de una notebook prueba su código y, si las tiendas no lo publican, su ficha', async () => {
+  // Un Bing de mentira: contesta según lo que se le pregunte y anota cada consulta.
+  const m = d => ` m="${JSON.stringify(d).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`;
+  const foto = (n, t, slug) => `<a class="iusc"${m({ murl: `https://m.media-amazon.com/images/I/${n}.jpg`, t, purl: `https://www.amazon.com/${slug}/dp/B0${String(n).padStart(8, '0').toUpperCase().replace(/[^A-Z0-9]/g, 'X')}` })}>`;
+  const preguntas = [];
+  const bing = q => {
+    // Solo la primera página de la consulta de Amazon trae algo: así cada foto llega una vez.
+    if (!/ amazon$/.test(q.texto) || q.desde) return '';
+    const consulta = q.texto.replace(/ amazon$/, '');
+    if (consulta === 'Acer A14-52M-72FH') return [1, 2, 3, 4, 5].map(i => foto('acer' + i, 'Acer Aspire 14 AI A14-52M-72FH Laptop', 'Acer-Aspire-A14-52M-72FH')).join('');
+    if (consulta === 'HP 14-HZ0588DX') return foto('hpotra', 'HP 14 Laptop Intel N150 4GB 128GB', 'HP-14-dq5009nr');   // el código no está en ninguna tienda
+    if (/^HP 14-HZ0588DX Snapdragon/.test(consulta)) return [1, 2].map(i => foto('hp' + i, 'HP OmniBook 3 14" 2K OLED Laptop Snapdragon X X1-26-100 16GB', 'HP-OmniBook-3')).join('');
+    if (consulta === 'Apple iPhone 17 Black') return foto('iphone', 'Apple iPhone 17 256GB Black', 'Apple-iPhone-17-Black');
+    return '';
+  };
+  const fetchDeVerdad = globalThis.fetch;
+  globalThis.fetch = async url => {
+    const u = new URL(String(url));
+    if (u.hostname !== 'www.bing.com') return { ok: false, status: 403, text: async () => '', json: async () => ({}) };   // DuckDuckGo y Amazon no contestan
+    const q = { texto: u.searchParams.get('q'), desde: Number(u.searchParams.get('first')) };
+    preguntas.push(q.texto);
+    return { ok: true, status: 200, text: async () => `<ul>${bing(q)}</ul>` };
+  };
+  try {
+    // El código está en las tiendas: con la primera consulta alcanza, y el título de la IA no se usa.
+    const acer = await candidatosDeFotos({}, { nombre: 'Acer A14-52M-72FH Intel Core Ultra 7 256V 16GB RAM 14" WUXGA IPS Windows 11', titulo: 'Notebook Acer 14" 16GB RAM 1TB Gray', color: 'Gray' });
+    assert.equal(acer.consulta, 'Acer A14-52M-72FH');
+    assert.equal(acer.candidatos.length, 5);
+    assert.ok(acer.candidatos.every(c => !c.aproximada && c.color));
+    assert.deepEqual([...new Set(preguntas)], ['Acer A14-52M-72FH amazon', 'Acer A14-52M-72FH mercadolibre', 'Acer A14-52M-72FH bestbuy']);
+    assert.deepEqual(acer.fuentes, { bing: 5 });
+
+    // El código no está en ninguna: se busca también por la ficha, y lo que aparece es "parecido".
+    preguntas.length = 0;
+    const hp = await candidatosDeFotos({}, { nombre: 'HP 14-HZ0588DX Snapdragon X X1-26-100 8GB RAM 14" 2K OLED Windows 11', titulo: 'Notebook HP 14" 8GB RAM 256GB Gray', color: 'Gray' });
+    assert.equal(hp.consulta, 'HP 14-HZ0588DX · HP 14-HZ0588DX Snapdragon X X1-26-100 14" 2K OLED Windows 11');
+    assert.deepEqual(hp.candidatos.map(c => [c.url.split('/').pop(), !!c.aproximada]), [['hp1.jpg', true], ['hp2.jpg', true]]);
+    assert.ok(preguntas.includes('HP 14-HZ0588DX amazon') && preguntas.some(p => /^HP 14-HZ0588DX Snapdragon .* amazon$/.test(p)));
+    assert.ok(!preguntas.some(p => /^Notebook HP/.test(p)), 'el título de la IA no se busca');
+    // Las fotos de las dos consultas se suman; lo que no contestó queda dicho.
+    assert.equal(hp.fuentes.bing, 3);
+    assert.match(String(hp.fuentes.duckduckgo), /DuckDuckGo/);
+
+    // Un teléfono sigue con una sola consulta, la del título de la IA.
+    preguntas.length = 0;
+    const iphone = await candidatosDeFotos({}, { nombre: 'iPhone 17 (SIM + eSIM)', titulo: 'Apple iPhone 17 256GB Black (SIM física + eSIM)', color: 'Black' });
+    assert.equal(iphone.consulta, 'Apple iPhone 17 Black');
+    assert.equal(iphone.candidatos.length, 1);
+    assert.ok(preguntas.every(p => p.startsWith('Apple iPhone 17 Black ')));
+  } finally {
+    globalThis.fetch = fetchDeVerdad;
+  }
+});
+
 test('una notebook se reconoce por la familia de su código, o por marca, procesador y pantalla', () => {
   const A = n => ({ thumbnail: 'https://m.media-amazon.com/images/I/' + n + '.jpg' });
   // El nombre de la lista es la ficha técnica entera; ninguna tienda la repite.
   assert.deepEqual(fichaDeNotebook('Acer A14-52M-72FH Intel Core Ultra 7 256V 16GB RAM 14" WUXGA IPS Windows 11'),
-    { marca: 'acer', codigo: 'a1452m72fh', familias: ['a1452m'], pantalla: '14', procesador: ['256v'] });
+    { marca: 'acer', busqueda: 'Acer A14-52M-72FH', codigo: 'a1452m72fh', familias: ['a1452m'], pantalla: '14', procesador: ['256v'] });
   assert.deepEqual(fichaDeNotebook('Lenovo 83JT0047US 2 en 1 Intel Core Ultra 7 256V 16GB RAM 14" 2K Touch Windows 11').familias, ['83jt0047us', '83jt']);
   assert.deepEqual(fichaDeNotebook('HP 14-HZ0588DX Snapdragon X X1-26-100 8GB RAM 14" 2K OLED Windows 11').procesador, ['x126100']);
-  assert.deepEqual(fichaDeNotebook('Dell 15 DC15250 Intel Core 3 100U 8GB RAM 15.6" Windows 11 Home'), { marca: 'dell', codigo: 'dc15250', familias: ['dc15250'], pantalla: '15.6', procesador: ['100u'] });
+  assert.deepEqual(fichaDeNotebook('Dell 15 DC15250 Intel Core 3 100U 8GB RAM 15.6" Windows 11 Home'), { marca: 'dell', busqueda: 'Dell DC15250', codigo: 'dc15250', familias: ['dc15250'], pantalla: '15.6', procesador: ['100u'] });
   for (const noEs of ['iPhone 17 Pro Max', 'Samsung S26 Ultra 12+', 'MacBook Air M5 13"', 'JBL Flip 7', '']) assert.equal(fichaDeNotebook(noEs), null, noEs);
 
   const acer = { nombre: 'Acer A14-52M-72FH Intel Core Ultra 7 256V 16GB RAM 14" WUXGA IPS Windows 11', color: 'Gray' };
@@ -153,6 +227,28 @@ test('una notebook se reconoce por la familia de su código, o por marca, proces
   const hp = { nombre: 'HP 16-BE0005CL (2 en 1) AMD Ryzen 5 220 8GB RAM 16" 2K Touch Windows 11' };
   assert.equal(candidatasDeResultados([{ title: 'HP ProBook 4 | AMD Ryzen 5-220 | 16GB RAM | 14-inch', ...A('probook') }], hp).length, 0);
   assert.equal(candidatasDeResultados([{ title: 'HP OmniBook 5 Flip 16" 2K Touch AMD Ryzen 5 220 8GB', ...A('omnibook') }], hp).length, 1);
+});
+
+test('en una notebook gris y plateado son el mismo color, y una 2 en 1 solo se parece a otra 2 en 1', () => {
+  const BB = (n, slug) => ({ thumbnail: `https://pisces.bbystatic.com/image2/BestBuy_US/images/products/${n}.jpg`, pagina: `https://www.bestbuy.com/product/${slug}/JJG${n.toUpperCase().padEnd(7, 'X').slice(0, 7)}` });
+  const hp = { nombre: 'HP 16-BE0005CL (2 en 1) AMD Ryzen 5 220 8GB RAM 16" 2K Touch Windows 11', color: 'Gray' };
+  const r = candidatasDeResultados([
+    // La misma, que BestBuy llama "Meteor Silver": el gris de la lista es ese plateado.
+    { title: 'HP OmniBook X Flip 2 in 1 16" 2K Touch Screen Laptop AMD Ryzen 5 220 ...', ...BB('flip', 'hp-omnibook-x-flip-2-in-1-16-2k-touch-screen-laptop-amd-ryzen-5-220-2025-8gb-memory-512gb-ssd-meteor-silver') },
+    // Mismo procesador y pantalla, pero no es una 2 en 1.
+    { title: 'HP ProBook 4 G1ah 16" Notebook WUXGA 60 Hz AMD Ryzen 5 220 16 GB 512 GB ...', ...BB('probook', 'hp-probook-4-g1ah-16-notebook-wuxga-60-hz-amd-ryzen-5-220-16-gb-512-gb-ssd-pike-silver') },
+    // Otro color de verdad: queda a la vista, sin confirmar.
+    { title: 'HP OmniBook X Flip 2-in-1 16" 2K Touch Laptop AMD Ryzen 5 220 Blue', ...BB('azul', 'hp-omnibook-x-flip-2-in-1-16-amd-ryzen-5-220-atmospheric-blue') },
+  ], hp);
+  assert.deepEqual(r.map(c => [c.url.split('/').pop().split('.')[0], c.color, !!c.aproximada]), [['flip', true, true], ['azul', false, true]]);
+  // Al revés también: la lista dice Silver y la tienda "gris".
+  assert.equal(candidatasDeResultados([{ title: 'Notebook HP 16-bc1052wm Ryzen 5 8540U 16" gris', thumbnail: 'https://m.media-amazon.com/images/I/gris.jpg' }],
+    { nombre: 'HP 16-BC1052WM AMD Ryzen 5 8540U 8GB RAM 16" 2K Windows 11', color: 'Silver' })[0].color, true);
+  // Con el código a la vista no hace falta que el título diga "2 en 1": es ese equipo.
+  assert.equal(candidatasDeResultados([{ title: 'HP 16-be0005cl Touch Laptop Ryzen 5', thumbnail: 'https://m.media-amazon.com/images/I/codigo.jpg' }], hp).length, 1);
+  // Y una notebook común acepta las parecidas de siempre.
+  assert.equal(candidatasDeResultados([{ title: 'HP ProBook 4 G1ah 16" Notebook AMD Ryzen 5 220', thumbnail: 'https://m.media-amazon.com/images/I/comun.jpg' }],
+    { nombre: 'HP 16-BE0005CL AMD Ryzen 5 220 8GB RAM 16" 2K Touch Windows 11', color: 'Gray' }).length, 1);
 });
 
 test('dos palabras que la tienda escribe pegadas valen igual, y "c/Micrófono" no es parte del modelo', () => {

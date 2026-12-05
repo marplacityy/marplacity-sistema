@@ -12,8 +12,9 @@
  *   2. busca las candidatas de cada uno en Amazon, MercadoLibre y BestBuy (Worker tienda,
  *      `/fotos/buscar`: el script de Ecommodo; SerpApi solo de respaldo). Como en
  *      Ecommodo, la búsqueda sale del título que armó la IA ("Apple iPhone 16 128GB
- *      Black"), que es como lo titula una tienda; por eso la IA va primero. Todavía no
- *      baja nada;
+ *      Black"), que es como lo titula una tienda; por eso la IA va primero. Las
+ *      notebooks son la excepción: se buscan por la marca y el código de la lista, que
+ *      la IA saca del título. Todavía no baja nada;
  *   3. mide cada candidata en el navegador y marca las mejores: fondo blanco, que no sea
  *      una infografía, la mayor resolución y sin repetir (`shared/calidad-foto.js`),
  *      hasta 5 por producto;
@@ -127,9 +128,16 @@ async function medirFoto(url) {
 }
 
 const NOMBRE_DE_FUENTE = { bing: 'Bing', duckduckgo: 'DuckDuckGo', amazon: 'Amazon', serpapi: 'SerpApi' };
-/** Qué contestó cada buscador ("Bing: 3 fotos · Amazon: no mostró resultados"), para cuando un producto queda sin fotos. */
-const detalleDeFuentes = fuentes => Object.entries(fuentes && typeof fuentes === 'object' ? fuentes : {})
-  .map(([k, v]) => `${NOMBRE_DE_FUENTE[k] || k}: ${typeof v === 'number' ? plural(v, 'foto', 'fotos') : String(v).slice(0, 60)}`).join(' · ');
+/**
+ * Qué se buscó y qué contestó cada buscador ("Busqué: Acer AG15-21PT-R0E2 — Bing: 3 fotos ·
+ * Amazon: no mostró resultados"), para cuando un producto queda sin fotos: con eso a la
+ * vista se sabe si falló la búsqueda o si las tiendas no lo tienen.
+ */
+const detalleDeFuentes = (fuentes, consulta = '') => [
+  consulta ? `Busqué: ${String(consulta).slice(0, 160)}` : '',
+  Object.entries(fuentes && typeof fuentes === 'object' ? fuentes : {})
+    .map(([k, v]) => `${NOMBRE_DE_FUENTE[k] || k}: ${typeof v === 'number' ? plural(v, 'foto', 'fotos') : String(v).slice(0, 60)}`).join(' · '),
+].filter(Boolean).join(' — ');
 
 /**
  * La huella de las fotos que un producto ya tiene, para no sumarle la misma otra vez. Se
@@ -153,7 +161,8 @@ async function huellasDeGuardadas(archivos) {
 
 /**
  * Las candidatas de un producto, ya medidas y con las mejores marcadas. `titulo` es el
- * nombre que armó la IA (o el que ya tenía): de ahí sale la búsqueda. `yaTiene` son las
+ * nombre que armó la IA (o el que ya tenía): de ahí sale la búsqueda, salvo en una
+ * notebook, que el Worker busca por el código de la lista. `yaTiene` son las
  * huellas de las fotos que el producto ya tiene (esas no se vuelven a ofrecer marcadas) y
  * `max`, cuántas se eligen solas.
  */
@@ -183,7 +192,8 @@ async function candidatasDe(p, titulo, { yaTiene = [], max = FOTOS_POR_PRODUCTO 
       ...elegirFotos(nuevas.filter(dudosa)).map(c => ({ ...c, elegida: false, nota: c.nota || (c.deListado ? 'de un listado' : 'color sin confirmar') })),
       ...medidas.filter(repetida).map(c => ({ ...c, elegida: false, nota: 'ya la tiene' })),
     ],
-    detalle: detalleDeFuentes(d.fuentes),
+    detalle: detalleDeFuentes(d.fuentes, d.consulta),
+    consulta: String(d.consulta || ''),
   };
 }
 

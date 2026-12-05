@@ -217,6 +217,26 @@ export function consultaDeFoto({ nombre, titulo, color } = {}) {
   return [base, yaLoDice ? '' : elColor].join(' ').split(' ').filter(Boolean).slice(0, 10).join(' ');
 }
 
+/**
+ * Las consultas de un producto, en el orden en que se prueban. Exportado para el test.
+ *
+ * Casi siempre es una sola, la de `consultaDeFoto`. Una notebook lleva dos y ninguna sale
+ * del título de la IA: ese título es para el cliente ("Notebook Acer Ryzen 5 16GB 1TB
+ * 15.6" Steam Blue") y deja afuera justo lo que la identifica, el código y el número del
+ * procesador; buscando con él las tiendas devuelven cualquier notebook de la marca y el
+ * filtro, que sí mira el código, no deja pasar ninguna (lo vio Juni el 5/12/2026: la
+ * tanda encontraba casi todo menos las notebooks). Primero la marca con el código
+ * ("Acer AG15-21PT-R0E2"): cuando las tiendas lo publican trae el doble de fotos que
+ * cualquier otra consulta. Después la ficha de la lista, que encuentra las de la misma
+ * línea cuando el código no está en ninguna tienda (las HP y las Lenovo).
+ */
+export function consultasDeFoto({ nombre, titulo, color } = {}) {
+  const deLista = fichaDeNotebook(nombreParaAmazon(nombre));
+  const ficha = deLista || fichaDeNotebook(nombreParaAmazon(titulo));
+  if (!ficha) return [consultaDeFoto({ nombre, titulo, color })].filter(Boolean);
+  return [...new Set([ficha.busqueda, consultaDeFoto({ nombre: deLista ? nombre : titulo, color })])];
+}
+
 const miniaturaDe = ({ tienda, url }) => tienda === 'Amazon' ? url.replace(/\.(jpg|jpeg|png|webp)$/i, '._AC_UL320_.$1')
   : tienda === 'MercadoLibre' ? url.replace('/D_NQ_NP_2X_', '/D_NQ_NP_').replace(/-F\.webp$/, '-O.webp')
   : url.replace(/;maxHeight=\d+;maxWidth=\d+$/, ';maxHeight=320;maxWidth=320');
@@ -301,6 +321,12 @@ export function productoDePagina(pagina) {
 // Colores que cada marca llama a su manera: el verde militar de JBL es "Squad".
 const ALIAS_DE_COLOR = [{ si: /militar|camufla|camo\b/, vale: ['squad', 'camo', 'camouflage', 'camuflaje', 'camuflado', 'militar'] }];
 
+// En una notebook el gris de una lista y el plateado de una tienda son el mismo acabado: la
+// HP que el proveedor llama "Gray" es la "Meteor Silver" de BestBuy.
+const MISMO_ACABADO = [['gray', 'grey', 'silver', 'gris', 'plata', 'plateado']];
+// Cómo dice un nombre que la notebook se da vuelta y queda de tablet.
+const DOS_EN_UNO = /\b2[\s-]?(?:en|in)[\s-]?1\b|\bx360\b|\bflip\b|\bconvertible\b/;
+
 // Los colores que una tienda pone en el nombre de una notebook.
 const COLORES_BASICOS = ['black', 'white', 'blue', 'red', 'green', 'pink', 'gray', 'grey', 'silver', 'gold', 'purple', 'negro', 'negra', 'blanco', 'blanca', 'azul', 'rojo', 'verde', 'rosa', 'gris', 'plata', 'plateado', 'dorado'];
 
@@ -320,6 +346,8 @@ const soloLetrasYNumeros = t => sinAcentos(t).replace(/[^a-z0-9]/g, '');
  * no es de esos. Exportado para el test.
  *
  *   marca     la primera palabra
+ *   busqueda  la marca y el código como los trae la lista ("Acer A14-52M-72FH"): lo que se
+ *             le escribe al buscador para encontrarla por su código
  *   familias  cómo puede aparecer su código en un título, sin guiones: el principio que
  *             nombra al modelo ("a1452m" de A14-52M-72FH), el tramo más largo, y en los
  *             códigos de una pieza ("83JT0047US") también sus cuatro primeras letras
@@ -345,7 +373,7 @@ export function fichaDeNotebook(nombre) {
   const conGuiones = (/\bx\d-\d{2}-\d{3}\b/i.exec(resto) || [])[0] || '';
   const procesador = conGuiones ? [soloLetrasYNumeros(conGuiones)]
     : [...new Set(palabrasDe(resto.replace(/\b\d+\s?(?:gb|tb|hz|mm)\b/gi, ' ')).filter(w => /^\d{3,5}[a-z]{0,2}$/.test(w)))];
-  return { marca: sinAcentos(palabras[0]), codigo: soloLetrasYNumeros(codigo), familias, pantalla, procesador };
+  return { marca: sinAcentos(palabras[0]), busqueda: `${palabras[0]} ${codigo}`, codigo: soloLetrasYNumeros(codigo), familias, pantalla, procesador };
 }
 
 /**
@@ -391,7 +419,8 @@ function esLaNotebook(ficha, titulo) {
  * El color no se exige, pero se anota si aparece (`color`), en inglés o en castellano
  * (MercadoLibre): con color cargado, el sistema solo elige solas las que lo nombran. En
  * una notebook casi ninguna tienda lo nombra y el código ya dice cuál es: vale salvo que
- * la página nombre OTRO color. La foto que sale de un listado lleva `listado` y nunca
+ * la página nombre OTRO color (gris y plateado son el mismo: `MISMO_ACABADO`). Y una
+ * notebook "2 en 1" solo se parece a otra que también lo sea. La foto que sale de un listado lleva `listado` y nunca
  * confirma el color: puede ser de cualquiera de los productos de esa página. Es más
  * permisivo que `elegirImagenes` porque nada se guarda sin que el dueño lo vea.
  */
@@ -403,6 +432,7 @@ export function candidatasDeResultados(resultados, { nombre, titulo, color, esAc
   const modelos = [...new Set([nombreParaAmazon(titulo || nombre), nombreParaAmazon(nombre)].filter(Boolean))].map(base => reglasDelModelo(base, colores, esAccesorio)).filter(Boolean);
   const notebook = fichaDeNotebook(nombreParaAmazon(nombre)) || fichaDeNotebook(nombreParaAmazon(titulo));
   if (!modelos.length && !notebook) return [];
+  const esDosEnUno = !!notebook && DOS_EN_UNO.test(sinAcentos(`${nombre} ${titulo}`));
   // Cada palabra y cada par de palabras seguidas pegadas: "party box" vale por "partybox" y al revés.
   const conPegadas = lista => [...lista, ...lista.slice(1).map((w, i) => lista[i] + w)];
   const esDelColor = (c, enTitulo) => enTitulo.has(c) || (COLOR_EN_CASTELLANO[c] || []).some(e => enTitulo.has(e));
@@ -430,7 +460,11 @@ export function candidatasDeResultados(resultados, { nombre, titulo, color, esAc
       const como = esLaNotebook(notebook, `${r.title} ${dePagina}`);
       if (!como) continue;
       aproximada = como === 'parecida';
-      const nombraOtro = COLORES_BASICOS.some(c => enTitulo.has(c) && !colores.some(p => p === c || (COLOR_EN_CASTELLANO[p] || []).includes(c)));
+      // Sin el código a la vista, una "2 en 1" solo se parece a otra 2 en 1: con el mismo
+      // procesador y la misma pantalla HP vende también una notebook común.
+      if (aproximada && esDosEnUno && !DOS_EN_UNO.test(sinAcentos(`${r.title} ${dePagina}`))) continue;
+      const mismoColor = (pedido, c) => pedido === c || (COLOR_EN_CASTELLANO[pedido] || []).includes(c) || MISMO_ACABADO.some(g => g.includes(pedido) && g.includes(c));
+      const nombraOtro = COLORES_BASICOS.some(c => enTitulo.has(c) && !colores.some(p => mismoColor(p, c)));
       nombraElColor = !listado && (nombraElColor || !nombraOtro);
     } else if (!modelos.some(m => m.esDe(tituloLimpio, palabras, enTitulo))) continue;
     const foto = fotoDeTienda(r.thumbnail || r.image);
@@ -493,27 +527,53 @@ const FOTOS_QUE_ALCANZAN = 4;
 
 /**
  * Las candidatas para elegir a mano, sin bajar nada: la elección es del dueño. Primero el
- * script de Ecommodo; SerpApi solo si no trajo ninguna que sirva. `motor` dice quién
- * contestó y `fuentes` qué pasó con cada fuente consultada (cuántas fotos trajo, o por
- * qué no contestó), para mostrarlo cuando un producto queda sin fotos.
+ * script de Ecommodo, una vez por cada consulta del producto (`consultasDeFoto`) hasta
+ * juntar las fotos que alcanzan; SerpApi solo si no trajo ninguna que sirva. `consulta`
+ * es lo que se buscó, `motor` quién contestó y `fuentes` qué pasó con cada fuente
+ * consultada (cuántas fotos trajo, o por qué no contestó), para mostrarlo cuando un
+ * producto queda sin fotos.
  */
 export async function candidatosDeFotos(env, { nombre, titulo, color, esAccesorio }) {
-  const q = consultaDeFoto({ nombre, titulo, color });
+  const consultas = consultasDeFoto({ nombre, titulo, color });
   const opciones = { nombre, titulo, color, esAccesorio };
-  const sirven = lista => candidatasDeResultados(lista, { ...opciones, max: 99 }).filter(c => !c.listado && (c.color || !color)).length;
-  const propio = await buscarComoEcommodo(q, { alcanza: lista => sirven(lista) >= FOTOS_QUE_ALCANZAN });
-  const fuentes = { ...propio.fuentes };
-  let candidatos = candidatasDeResultados(propio.resultados, opciones), motor = 'ecommodo';
-  if (!candidatos.length && env.SERPAPI_KEY) {
-    const pagos = await buscarEnSerpApi(env, q).then(r => { fuentes.serpapi = r.length; return r; }, e => { fuentes.serpapi = e.message; return []; });
+  // Las que el sistema puede elegir solo; `seguras`, sin contar las notebooks "parecidas".
+  const elegibles = (lista, seguras) => candidatasDeResultados(lista, { ...opciones, max: 99 }).filter(c => !c.listado && (c.color || !color) && !(seguras && c.aproximada)).length;
+  const resultados = [], fuentes = {}, hechas = [];
+  for (const [i, q] of consultas.entries()) {
+    // Si después hay otra consulta (una notebook buscada por su código), esta solo alcanza
+    // con fotos que nombren el código: las parecidas las encuentra mejor la que sigue.
+    const quedaOtra = i < consultas.length - 1;
+    const propio = await buscarComoEcommodo(q, { alcanza: lista => elegibles([...resultados, ...lista], quedaOtra) >= FOTOS_QUE_ALCANZAN });
+    hechas.push(q);
+    resultados.push(...propio.resultados);
+    sumarFuentes(fuentes, propio.fuentes);
+    if (elegibles(resultados, true) >= FOTOS_QUE_ALCANZAN) break;
+  }
+  let candidatos = candidatasDeResultados(resultados, opciones), motor = 'ecommodo';
+  if (!candidatos.length && env.SERPAPI_KEY && consultas.length) {
+    const pagos = await buscarEnSerpApi(env, consultas[0]).then(r => { fuentes.serpapi = r.length; return r; }, e => { fuentes.serpapi = e.message; return []; });
     candidatos = candidatasDeResultados(pagos, opciones);
     motor = 'serpapi';
   }
-  if (!candidatos.length) console.log('fotos sin candidatas', q, JSON.stringify(fuentes));
+  const consulta = hechas.join(' · ');
+  if (!candidatos.length) console.log('fotos sin candidatas', consulta, JSON.stringify(fuentes));
   // Google Imágenes trae mucha basura para esto (lo vio Juni el 12/10/2026): queda apagado
   // salvo que FOTOS_GOOGLE sea "si". Lo manual de verdad es pegar el link de la foto.
-  const google = env.FOTOS_GOOGLE === 'si' ? await buscarEnGoogleImagenes(env, q).catch(e => { console.log('google imágenes', e.message); return []; }) : [];
-  return { consulta: q, motor: candidatos.length ? motor : '', fuentes, candidatos: [...candidatos, ...candidatosDeGoogle(google, opciones)] };
+  const google = env.FOTOS_GOOGLE === 'si' && consultas.length ? await buscarEnGoogleImagenes(env, consultas[0]).catch(e => { console.log('google imágenes', e.message); return []; }) : [];
+  return { consulta, motor: candidatos.length ? motor : '', fuentes, candidatos: [...candidatos, ...candidatosDeGoogle(google, opciones)] };
+}
+
+/**
+ * Suma a `fuentes` lo que contestó cada buscador en otra consulta del mismo producto: las
+ * cantidades se suman, y un motivo de falla queda solo si esa fuente no trajo nada.
+ */
+function sumarFuentes(fuentes, otras) {
+  for (const [k, v] of Object.entries(otras || {})) {
+    const antes = fuentes[k];
+    if (typeof v === 'number') fuentes[k] = (typeof antes === 'number' ? antes : 0) + v;
+    else if (typeof antes !== 'number' || !antes) fuentes[k] = v;
+  }
+  return fuentes;
 }
 
 /**

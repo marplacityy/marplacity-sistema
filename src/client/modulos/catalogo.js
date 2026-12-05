@@ -1784,7 +1784,7 @@ export function inicializarCatalogo() {
       const r = await contextoApp.candidatasParaLaFicha(p, meta.titulo || '');
       const lista = r.candidatas.map(c => ({ url: c.url, thumb: c.url, ancho: c.ancho, alto: c.alto, fuente: c.fuente, elegida: !!c.elegida, nota: c.nota || (c.aproximada ? 'parecida: revisala' : '') }));
       contextoApp.catGuardadas = null;
-      contextoApp.catCandidatos = { id, consulta: meta.titulo || [p.nombre, p.color].filter(Boolean).join(' '), lista, detalle: r.detalle || '' };
+      contextoApp.catCandidatos = { id, consulta: r.consulta || meta.titulo || [p.nombre, p.color].filter(Boolean).join(' '), lista, detalle: r.detalle || '' };
       if (!lista.length) showToast('No encontré fotos de este modelo', true);
     } catch (e) {
       showToast('No pude buscar: ' + e.message, true);
