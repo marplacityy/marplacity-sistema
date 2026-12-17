@@ -7,6 +7,8 @@ import { showToast, esc } from '../core/interfaz.js';
 import { workerHeaders, textoDeIA } from './reportes.js';
 import { populateProveedoresDL } from './consignacion.js';
 import { rescatarSerie } from '../../shared/serie.js';
+import { conSugerencias } from '../core/sugerencias.js';
+import { sugerirModelos } from '../../shared/modelos-apple.js';
 
 export
 // ── Stock permutas ────────────────────────────────────
@@ -263,6 +265,7 @@ function gananciaHTML(s) {
 
 // ── Stock edit ──
 export function inicializarStock() {
+  conSugerencias('st-nombre', sugerirModelos);
   /** El precio de venta de un equipo, cambiado desde la lista. Vacío o 0 lo deja sin precio. */
   window.precioVentaStock = async function (id, valor) {
     const s = contextoApp.stockItems.find(x => x.id === id);

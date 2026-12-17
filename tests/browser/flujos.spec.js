@@ -304,6 +304,40 @@ test('al vender, un equipo entra al carrito con su precio de venta y no con el c
   expect(errores).toEqual([]);
 });
 
+test('al cargar stock se elige el modelo de una lista o se escribe a mano', async ({ page }) => {
+  const errores = await preparar(page);
+  await entrar(page);
+  await ir(page, 'stock');
+  const campo = page.locator('#st-nombre'), lista = page.locator('#st-nombre-sugerencias'), opciones = lista.locator('[role=option]');
+  await expect(lista).toBeHidden();
+  await campo.click();
+  await expect(opciones.first()).toHaveText('iPhone 11');
+  await page.screenshot({ path: '.runtime/stock-lista.png' });
+  // se desliza hasta el final sin que se cierre
+  await lista.hover();
+  await page.mouse.wheel(0, 20000);
+  await expect(opciones.last()).toBeInViewport();
+  await campo.pressSequentially('18');
+  await expect(opciones).toHaveText(['iPhone 18 Pro', 'iPhone 18 Pro Max']);
+  await page.screenshot({ path: '.runtime/stock-18.png' });
+  await opciones.nth(1).click();
+  await expect(campo).toHaveValue('iPhone 18 Pro Max');
+  await expect(lista).toBeHidden();
+  // con el teclado
+  await campo.fill('macbook air m5');
+  await campo.press('ArrowDown');
+  await campo.press('ArrowDown');
+  await campo.press('Enter');
+  await expect(campo).toHaveValue('MacBook Air M5 15"');
+  // lo que no está en la lista se escribe igual
+  await campo.fill('Samsung S26 Ultra');
+  await expect(lista).toBeHidden();
+  await page.locator('#st-valor').fill('900');
+  await page.evaluate(() => window.guardarStock());
+  await expect.poll(() => page.evaluate(() => window.__datosPrueba.listar('stock').some(x => x.nombre === 'Samsung S26 Ultra'))).toBe(true);
+  expect(errores).toEqual([]);
+});
+
 test('en Reportes se busca una venta por el modelo', async ({ page }) => {
   const errores = await preparar(page);
   await entrar(page);
