@@ -22,6 +22,12 @@
         <input type="date" id="rep-hasta" data-change="renderReporte">
       </div>
 
+      <!-- Buscador de operaciones: con algo escrito, abajo queda solo lo que coincide -->
+      <div class="field" style="margin-bottom:1rem;">
+        <label for="rep-buscar">Buscar una venta</label>
+        <input type="search" id="rep-buscar" autocomplete="off" placeholder="🔎 Producto, cliente o ticket (ej: 14 pro)" data-input="deb" data-args='["repB", "$fn:renderReporte"]'>
+      </div>
+
       <!-- Quick stats (always visible) -->
       <div id="reporte-content"></div>
 

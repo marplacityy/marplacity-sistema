@@ -53,7 +53,8 @@ export function posCatalog() {
       nombre: [s.nombre, s.color].filter(Boolean).join(' '),
       sku: '',
       qty: 1,
-      sugerido: s.valorUSD || 0,
+      // sin precio de venta cargado queda vacío: nunca se ofrece el costo como precio
+      sugerido: s.precioVentaUSD || 0,
       moneda: 'USD',
       costo: s.valorUSD || 0,
       imei: s.imei || '',
@@ -70,7 +71,7 @@ export function posCatalog() {
       nombre: [x.producto, x.gb, x.color].filter(Boolean).join(' '),
       sku: '',
       qty: 1,
-      sugerido: x.precioVentaUSD || x.precioUSD || 0,
+      sugerido: x.precioVentaUSD || 0,
       moneda: 'USD',
       costo: x.precioUSD || 0,
       imei: x.imei || '',
@@ -327,7 +328,7 @@ export function renderCart() {
         <div class="cart-qty">
           <button ${on('click', 'cartQty', i, -1)}>−</button><span>${ci.qty}</span><button ${on('click', 'cartQty', i, 1)}>+</button>
         </div>` : ''}
-      <input type="number" class="cart-precio" value="${esc(ci.precio)}" step="0.01" min="0" ${on('change', 'cartPrecio', i, '$value')} title="Precio en ${ci.moneda}">
+      <input type="number" class="cart-precio" value="${esc(ci.precio || '')}" placeholder="Precio" step="0.01" min="0" ${on('change', 'cartPrecio', i, '$value')} title="Precio en ${ci.moneda}">
       <span style="font-size:10px;color:var(--text3);">${ci.moneda}</span>
       <button class="cart-del" ${on('click', 'cartDel', i)}>×</button>
     </div>
@@ -649,6 +650,8 @@ export function inicializarPos() {
       showToast('Agregá al menos un medio de cobro.', true);
       return;
     }
+    const sinPrecio = contextoApp.cart.find(ci => (ci.tipo === 'eq' || ci.tipo === 'consig') && !ci.precio);
+    if (sinPrecio && !confirm(`${sinPrecio.nombre} no tiene precio de venta. ¿Cobrar igual, en 0?`)) return;
     const t = cartTotals();
     if (t.mixSinTC) {
       showToast('Cargá el TC del día para mezclar monedas.', true);

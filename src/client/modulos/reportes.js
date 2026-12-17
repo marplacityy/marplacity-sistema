@@ -3,6 +3,7 @@ import { configuracion } from '../core/config-publica.js';
 import { contextoApp } from '../core/estado.js';
 import { esc, showToast } from '../core/interfaz.js';
 import { on } from '../../shared/seguridad.js';
+import { coincideOperacion } from '../../shared/buscar-ventas.js';
 import { getRange } from './gastos.js';
 import { gananciaVentaUSD, costoRepuestosUSD } from './costos.js';
 import { avisoVentana } from '../core/datos.js';
@@ -210,8 +211,136 @@ export function removeTyping() {
   const t = document.getElementById('typing-indicator');
   if (t) t.remove();
 }
+// Lo que se puede buscar de una venta: un texto por producto. El cobro de una reparación no
+// entra, porque la reparación tiene su propia fila.
+function renglonesDeVenta(v) {
+  const items = (v.items || []).filter(ci => ci.tipo !== 'rep');
+  if (!items.length) return [`${v.nombre || ''} ${v.imei || ''}`];
+  return items.map(ci => [ci.nombre, ci.gb, ci.color, ci.imei].filter(Boolean).join(' '));
+}
+// Ventas y reparaciones entregadas del período, de la más nueva a la más vieja
+function operacionesEntre(from, to) {
+  const usd = (val, mon, tcOp) => {
+    if (val == null) return null;
+    if (mon === 'USD') return val;
+    return tcOp ? val / tcOp : null;
+  };
+  const rows = [];
+  contextoApp.ingresos.filter(g => g.fecha >= from && g.fecha <= to).forEach(v => {
+    let venta = v.totalUSD ?? usd(v.totalARS, 'ARS', v.tc);
+    const gan = gananciaVentaUSD(v) ?? v.gananciaUSD ?? usd(v.gananciaARS, 'ARS', v.tc);
+    // Restar la porción que es cobro de saldo de reparaciones:
+    // esa plata ya figura en la fila propia de la reparación (evita doble conteo)
+    const repPart = (v.items || []).filter(ci => ci.tipo === 'rep').reduce((s, ci) => {
+      const sub = (ci.precio || 0) * (ci.qty || 1);
+      return s + (ci.moneda === 'USD' ? sub : v.tc ? sub / v.tc : 0);
+    }, 0);
+    if (venta != null && repPart) venta = Math.max(0, venta - repPart);
+    // Si la venta era SOLO cobro de reparación → no mostrar la fila
+    const soloRep = (v.items || []).length > 0 && (v.items || []).every(ci => ci.tipo === 'rep');
+    if (soloRep) return;
+    const costo = venta != null && gan != null ? Math.max(0, venta - gan) : null;
+    rows.push({
+      // para corregir costo y ganancia desde acá: factura con items o ingreso manual
+      editar: on('click', (v.items || []).length ? 'abrirFE' : 'editarIngreso', v.id),
+      fecha: v.fecha,
+      num: v.numVenta ? '#V-' + v.numVenta : v.itemId || '—',
+      cliente: v.clienteNombre || '—',
+      renglones: renglonesDeVenta(v),
+      desc: (v.nombre || '') + (repPart ? ' (sin saldo de rep.)' : ''),
+      venta,
+      costo,
+      gan
+    });
+  });
+  const fechaOpRep = r => {
+    if (r.fechaRetiro) return r.fechaRetiro;
+    if (r.estado === 'retirado' && r.origen !== 'repairdesk') {
+      const h = [...(r.historial || [])].reverse().find(x => /retir|cobrad|facturad/i.test(x.texto || ''));
+      if (h && h.fecha) return h.fecha;
+    }
+    return r.fecha;
+  };
+  contextoApp.reps.filter(r => {
+    // solo operaciones CONCRETADAS: el equipo se retiró (ahí se cobró o se asumió el costo)
+    if (r.estado !== 'retirado') return false;
+    if (r.origen === 'refurb') return false; // el costo del refurb viaja en el equipo, no acá
+    const fOp = fechaOpRep(r);
+    return fOp >= from && fOp <= to && ((r.precio || 0) > 0 || costoRepuestosUSD(r) > 0);
+  }).forEach(r => {
+    const tcOp = r.tc || null;
+    const esGarantia = (r.precio || 0) === 0;
+    const venta = esGarantia ? 0 : usd(r.precio, r.moneda || 'ARS', tcOp) ?? (r.moneda === 'USD' ? r.precio : null);
+    const costo = costoRepuestosUSD(r) || 0;
+    const gan = venta != null ? venta - costo : null;
+    rows.push({
+      fecha: fechaOpRep(r),
+      num: '#' + r.num,
+      cliente: r.cliente || '—',
+      renglones: [`${r.trabajo || ''} ${r.equipo || ''}`],
+      desc: '🔧 ' + (r.trabajo || '') + ' (' + (r.equipo || '') + ')' + (esGarantia ? ' 🛡 SIN CARGO' : ''),
+      venta,
+      costo: costo || null,
+      gan
+    });
+  });
+  rows.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
+  return rows;
+}
+function tablaOperaciones(rows, titulo = 'Detalle de operaciones (USD)') {
+  const totalRows = rows.length;
+  const rowsCortadas = totalRows > 300;
+  if (rowsCortadas) rows = rows.slice(0, 300);
+  if (rows.length) {
+    const f = v => v == null ? '—' : 'u$s ' + (Math.round(v * 100) / 100).toLocaleString('es-AR');
+    const totV = rows.reduce((s, r) => s + (r.venta || 0), 0);
+    const totC = rows.reduce((s, r) => s + (r.costo || 0), 0);
+    const totG = rows.reduce((s, r) => s + (r.gan || 0), 0);
+    return `<div class="card"><div class="card-title">${titulo}</div>
+      ${rowsCortadas ? `<p style="font-size:12px;color:var(--text2);margin-bottom:8px;">Mostrando las últimas 300 de ${totalRows} operaciones — achicá el período para ver un rango específico. Los totales del pie corresponden a lo mostrado.</p>` : ''}
+      <div style="overflow-x:auto;"><table class="gf-table" style="min-width:640px;">
+        <thead><tr><th>Ticket</th><th>Cliente</th><th>Producto / Trabajo</th><th style="text-align:right">Venta</th><th style="text-align:right">Costo</th><th style="text-align:right">Ganancia</th><th></th></tr></thead>
+        <tbody>
+          ${rows.map(r => `<tr>
+            <td style="font-family:'DM Mono',monospace;font-size:12px;white-space:nowrap;">${esc(r.num)}<div style="font-size:10px;color:var(--text3);">${r.fecha || ''}</div></td>
+            <td style="font-size:13px;">${esc(r.cliente)}</td>
+            <td style="font-size:13px;max-width:260px;">${esc(r.desc)}</td>
+            <td style="text-align:right;font-family:'DM Mono',monospace;">${f(r.venta)}</td>
+            <td style="text-align:right;font-family:'DM Mono',monospace;color:var(--text3);">${f(r.costo)}</td>
+            <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:600;color:${(r.gan || 0) >= 0 ? '#237A4B' : 'var(--neg)'};">${f(r.gan)}</td>
+            <td style="text-align:right;">${r.editar ? `<button class="ei-btn" ${r.editar} title="Corregir el costo y la ganancia de esta venta">✎</button>` : ''}</td>
+          </tr>`).join('')}
+        </tbody>
+        <tfoot><tr style="border-top:2px solid var(--border);">
+          <td colspan="3" style="font-weight:600;">TOTAL · ${rows.length} operaciones</td>
+          <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:700;">${f(totV)}</td>
+          <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:700;color:var(--text3);">${f(totC)}</td>
+          <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:700;color:#237A4B;">${f(totG)}</td>
+          <td></td>
+        </tr></tfoot>
+      </table></div>
+    </div>`;
+  }
+  return '';
+}
+// Con algo escrito en el buscador: solo las operaciones que coinciden. La pantalla abre en
+// "Hoy", así que si hay más en otras fechas se avisa y se ofrece verlas.
+function resultadosBusqueda(buscado, from, to) {
+  const todas = operacionesEntre(...getRange('todo')).filter(op => coincideOperacion(op, buscado));
+  const rows = todas.filter(op => op.fecha >= from && op.fecha <= to);
+  const afuera = todas.length - rows.length;
+  let html = tablaOperaciones(rows, `Resultados de "${esc(buscado)}" (USD)`);
+  if (!rows.length) html += `<div class="empty">No hay operaciones de "${esc(buscado)}" en este período.</div>`;
+  if (afuera) html += `<div style="text-align:center;margin-bottom:1rem;"><button class="btn-sm" ${on('click', 'buscarEnTodasLasFechas')}>Hay ${afuera} en otras fechas — ver todas</button></div>`;
+  return html;
+}
 export function renderReporte() {
   const [from, to] = getRange(contextoApp.currentPeriod);
+  const buscado = document.getElementById('rep-buscar').value.trim();
+  if (buscado) {
+    document.getElementById('reporte-content').innerHTML = avisoVentana() + resultadosBusqueda(buscado, from, to);
+    return;
+  }
   const items = contextoApp.gastos.filter(g => g.fecha >= from && g.fecha <= to);
   const incItems = contextoApp.ingresos.filter(g => g.fecha >= from && g.fecha <= to);
   const neg = items.filter(g => g.tipo === 'negocio');
@@ -294,103 +423,7 @@ export function renderReporte() {
         <div class="bar-row"><div class="bar-label" style="width:60px;font-size:11px;color:var(--neg)">Gastos</div><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v.g / maxMes * 100)}%;background:#D85A30"></div></div><div class="bar-val">${contextoApp.fmtUSD(v.g)}</div></div>
       </div>`).join('')}
   </div>`;
-  // ── Tabla de operaciones (ventas + reparaciones) ──
-  const usd = (val, mon, tcOp) => {
-    if (val == null) return null;
-    if (mon === 'USD') return val;
-    return tcOp ? val / tcOp : null;
-  };
-  let rows = [];
-  incItems.forEach(v => {
-    let venta = v.totalUSD ?? usd(v.totalARS, 'ARS', v.tc);
-    const gan = ganDin.get(v.id) ?? v.gananciaUSD ?? usd(v.gananciaARS, 'ARS', v.tc);
-    // Restar la porción que es cobro de saldo de reparaciones:
-    // esa plata ya figura en la fila propia de la reparación (evita doble conteo)
-    const repPart = (v.items || []).filter(ci => ci.tipo === 'rep').reduce((s, ci) => {
-      const sub = (ci.precio || 0) * (ci.qty || 1);
-      return s + (ci.moneda === 'USD' ? sub : v.tc ? sub / v.tc : 0);
-    }, 0);
-    if (venta != null && repPart) venta = Math.max(0, venta - repPart);
-    // Si la venta era SOLO cobro de reparación → no mostrar la fila
-    const soloRep = (v.items || []).length > 0 && (v.items || []).every(ci => ci.tipo === 'rep');
-    if (soloRep) return;
-    const costo = venta != null && gan != null ? Math.max(0, venta - gan) : null;
-    rows.push({
-      // para corregir costo y ganancia desde acá: factura con items o ingreso manual
-      editar: on('click', (v.items || []).length ? 'abrirFE' : 'editarIngreso', v.id),
-      fecha: v.fecha,
-      num: v.numVenta ? '#V-' + v.numVenta : v.itemId || '—',
-      cliente: v.clienteNombre || '—',
-      desc: (v.nombre || '') + (repPart ? ' (sin saldo de rep.)' : ''),
-      venta,
-      costo,
-      gan
-    });
-  });
-  const fechaOpRep = r => {
-    if (r.fechaRetiro) return r.fechaRetiro;
-    if (r.estado === 'retirado' && r.origen !== 'repairdesk') {
-      const h = [...(r.historial || [])].reverse().find(x => /retir|cobrad|facturad/i.test(x.texto || ''));
-      if (h && h.fecha) return h.fecha;
-    }
-    return r.fecha;
-  };
-  contextoApp.reps.filter(r => {
-    // solo operaciones CONCRETADAS: el equipo se retiró (ahí se cobró o se asumió el costo)
-    if (r.estado !== 'retirado') return false;
-    if (r.origen === 'refurb') return false; // el costo del refurb viaja en el equipo, no acá
-    const fOp = fechaOpRep(r);
-    return fOp >= from && fOp <= to && ((r.precio || 0) > 0 || costoRepuestosUSD(r) > 0);
-  }).forEach(r => {
-    const tcOp = r.tc || null;
-    const esGarantia = (r.precio || 0) === 0;
-    const venta = esGarantia ? 0 : usd(r.precio, r.moneda || 'ARS', tcOp) ?? (r.moneda === 'USD' ? r.precio : null);
-    const costo = costoRepuestosUSD(r) || 0;
-    const gan = venta != null ? venta - costo : null;
-    rows.push({
-      fecha: fechaOpRep(r),
-      num: '#' + r.num,
-      cliente: r.cliente || '—',
-      desc: '🔧 ' + (r.trabajo || '') + ' (' + (r.equipo || '') + ')' + (esGarantia ? ' 🛡 SIN CARGO' : ''),
-      venta,
-      costo: costo || null,
-      gan
-    });
-  });
-  rows.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
-  const totalRows = rows.length;
-  const rowsCortadas = totalRows > 300;
-  if (rowsCortadas) rows = rows.slice(0, 300);
-  if (rows.length) {
-    const f = v => v == null ? '—' : 'u$s ' + (Math.round(v * 100) / 100).toLocaleString('es-AR');
-    const totV = rows.reduce((s, r) => s + (r.venta || 0), 0);
-    const totC = rows.reduce((s, r) => s + (r.costo || 0), 0);
-    const totG = rows.reduce((s, r) => s + (r.gan || 0), 0);
-    html += `<div class="card"><div class="card-title">Detalle de operaciones (USD)</div>
-      ${rowsCortadas ? `<p style="font-size:12px;color:var(--text2);margin-bottom:8px;">Mostrando las últimas 300 de ${totalRows} operaciones — achicá el período para ver un rango específico. Los totales del pie corresponden a lo mostrado.</p>` : ''}
-      <div style="overflow-x:auto;"><table class="gf-table" style="min-width:640px;">
-        <thead><tr><th>Ticket</th><th>Cliente</th><th>Producto / Trabajo</th><th style="text-align:right">Venta</th><th style="text-align:right">Costo</th><th style="text-align:right">Ganancia</th><th></th></tr></thead>
-        <tbody>
-          ${rows.map(r => `<tr>
-            <td style="font-family:'DM Mono',monospace;font-size:12px;white-space:nowrap;">${esc(r.num)}<div style="font-size:10px;color:var(--text3);">${r.fecha || ''}</div></td>
-            <td style="font-size:13px;">${esc(r.cliente)}</td>
-            <td style="font-size:13px;max-width:260px;">${esc(r.desc)}</td>
-            <td style="text-align:right;font-family:'DM Mono',monospace;">${f(r.venta)}</td>
-            <td style="text-align:right;font-family:'DM Mono',monospace;color:var(--text3);">${f(r.costo)}</td>
-            <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:600;color:${(r.gan || 0) >= 0 ? '#237A4B' : 'var(--neg)'};">${f(r.gan)}</td>
-            <td style="text-align:right;">${r.editar ? `<button class="ei-btn" ${r.editar} title="Corregir el costo y la ganancia de esta venta">✎</button>` : ''}</td>
-          </tr>`).join('')}
-        </tbody>
-        <tfoot><tr style="border-top:2px solid var(--border);">
-          <td colspan="3" style="font-weight:600;">TOTAL · ${rows.length} operaciones</td>
-          <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:700;">${f(totV)}</td>
-          <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:700;color:var(--text3);">${f(totC)}</td>
-          <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:700;color:#237A4B;">${f(totG)}</td>
-          <td></td>
-        </tr></tfoot>
-      </table></div>
-    </div>`;
-  }
+  html += tablaOperaciones(operacionesEntre(from, to));
   document.getElementById('reporte-content').innerHTML = avisoVentana() + html;
 }
 
@@ -400,6 +433,7 @@ export function inicializarReportes() {
   contextoApp.WORKER_URL = configuracion.api.ia;
   contextoApp.aiChatHistory = [];
   contextoApp.aiReportContext = null;
+  window.buscarEnTodasLasFechas = () => window.setPeriod('todo', document.querySelector(`#page-reportes .ptab[data-args*='"todo"']`));
   window.generarReporteIA = async function () {
     const [from, to] = getRange(contextoApp.currentPeriod);
     const data = buildDataContext(from, to);

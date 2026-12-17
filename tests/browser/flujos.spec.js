@@ -286,6 +286,53 @@ test('un reporte de más de 300 ventas se puede abrir sin errores', async ({ pag
   expect(errores).toEqual([]);
 });
 
+test('al vender, un equipo entra al carrito con su precio de venta y no con el costo', async ({ page }) => {
+  const errores = await preparar(page);
+  await entrar(page);
+  await page.evaluate(async () => {
+    const d = window.__datosPrueba, equipo = d.leer('stock/equipo-1');
+    await d.cargar('stock/con-precio', { ...equipo, nombre: 'iPhone 13', imei: '223456789012345', valorUSD: 250, precioVentaUSD: 330 });
+    await d.cargar('stock/sin-precio', { ...equipo, nombre: 'iPhone 12', imei: '323456789012345', valorUSD: 200, precioVentaUSD: null });
+    await d.cargar('consig/c-1', { userId: equipo.userId, fecha: d.fecha, proveedor: 'Prov', producto: 'iPhone 11', precioUSD: 150, precioVentaUSD: 210, status: 'en_stock' });
+  });
+  await ir(page, 'ingresos');
+  await page.evaluate(() => { window.addToCart('eq', 'con-precio'); window.addToCart('eq', 'sin-precio'); window.addToCart('consig', 'c-1'); });
+  const precios = page.locator('#pos-cart-items .cart-precio');
+  await expect(precios.nth(0)).toHaveValue('330');
+  await expect(precios.nth(1)).toHaveValue('');
+  await expect(precios.nth(2)).toHaveValue('210');
+  expect(errores).toEqual([]);
+});
+
+test('en Reportes se busca una venta por el modelo', async ({ page }) => {
+  const errores = await preparar(page);
+  await entrar(page);
+  await page.evaluate(async () => {
+    const d = window.__datosPrueba, base = { totalUSD: 500, tc: 1400, gananciaUSD: 50 };
+    await d.cargar('ingresos/a', { ...base, fecha: d.fecha, nombre: 'iPhone 14 Pro 128GB', clienteNombre: 'Ana' });
+    await d.cargar('ingresos/b', { ...base, fecha: d.fecha, nombre: 'iPhone 13 Pro', clienteNombre: 'Beto' });
+    const antes = new Date(d.fecha + 'T12:00:00Z');
+    antes.setUTCDate(antes.getUTCDate() - 40);
+    await d.cargar('ingresos/c', { ...base, fecha: antes.toISOString().slice(0, 10), nombre: 'iPhone 14 Pro 256GB', clienteNombre: 'Caro' });
+  });
+  await ir(page, 'reportes');
+  const filas = page.locator('#reporte-content tbody tr');
+  await expect(filas).toHaveCount(2);
+  await page.locator('#rep-buscar').pressSequentially('14 pro');
+  await expect(filas).toHaveCount(1);
+  await expect(filas.first()).toContainText('Ana');
+  await expect(page.locator('#rep-buscar')).toBeFocused();
+  await page.locator('#reporte-content button', { hasText: 'Hay 1 en otras fechas' }).click();
+  await expect(filas).toHaveCount(2);
+  await expect(page.locator('#page-reportes .ptab.active')).toHaveText('Todo');
+  await page.screenshot({ path: '.runtime/reportes-buscar.png' });
+  await page.locator('#rep-buscar').fill('zzz');
+  await expect(page.locator('#reporte-content')).toContainText('No hay operaciones de "zzz"');
+  await page.locator('#rep-buscar').fill('');
+  await expect(filas).toHaveCount(3);
+  expect(errores).toEqual([]);
+});
+
 test('la permuta entra al stock con el valor acordado', async ({ page }) => {
   const errores = await preparar(page);
   await entrar(page);
