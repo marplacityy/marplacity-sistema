@@ -287,36 +287,42 @@ function operacionesEntre(from, to) {
   rows.sort((a, b) => (b.fecha || '').localeCompare(a.fecha || ''));
   return rows;
 }
+// La fecha como se dice en el mostrador: 2026-12-18 → 18/12/26
+const fechaCorta = f => /^\d{4}-\d{2}-\d{2}/.test(f || '') ? `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(2, 4)}` : f || '';
+// Una fila por operación. En el celular cada fila se vuelve una tarjeta (ver .rep-ops en
+// tema-ecommodo.css): por eso el ticket y el cliente van además en .op-meta, debajo del
+// producto, y cada monto lleva su nombre en data-l.
 function tablaOperaciones(rows, titulo = 'Detalle de operaciones (USD)') {
   const totalRows = rows.length;
   const rowsCortadas = totalRows > 300;
   if (rowsCortadas) rows = rows.slice(0, 300);
   if (rows.length) {
     const f = v => v == null ? '—' : 'u$s ' + (Math.round(v * 100) / 100).toLocaleString('es-AR');
+    const signo = v => (v || 0) >= 0 ? '' : ' op-neg';
     const totV = rows.reduce((s, r) => s + (r.venta || 0), 0);
     const totC = rows.reduce((s, r) => s + (r.costo || 0), 0);
     const totG = rows.reduce((s, r) => s + (r.gan || 0), 0);
     return `<div class="card"><div class="card-title">${titulo}</div>
-      ${rowsCortadas ? `<p style="font-size:12px;color:var(--text2);margin-bottom:8px;">Mostrando las últimas 300 de ${totalRows} operaciones — achicá el período para ver un rango específico. Los totales del pie corresponden a lo mostrado.</p>` : ''}
-      <div style="overflow-x:auto;"><table class="gf-table" style="min-width:640px;">
-        <thead><tr><th>Ticket</th><th>Cliente</th><th>Producto / Trabajo</th><th style="text-align:right">Venta</th><th style="text-align:right">Costo</th><th style="text-align:right">Ganancia</th><th></th></tr></thead>
+      ${rowsCortadas ? `<p style="font-size:12px;color:var(--text2);margin-bottom:8px;">Mostrando las últimas 300 de ${totalRows} operaciones — achicá el período para ver un rango específico. Los totales corresponden a lo mostrado.</p>` : ''}
+      <div style="overflow-x:auto;"><table class="gf-table rep-ops">
+        <thead><tr><th>Ticket</th><th>Cliente</th><th>Producto / Trabajo</th><th class="op-num">Venta</th><th class="op-num">Costo</th><th class="op-num">Ganancia</th><th></th></tr></thead>
         <tbody>
           ${rows.map(r => `<tr>
-            <td style="font-family:'DM Mono',monospace;font-size:12px;white-space:nowrap;">${esc(r.num)}<div style="font-size:10px;color:var(--text3);">${r.fecha || ''}</div></td>
-            <td style="font-size:13px;">${esc(r.cliente)}</td>
-            <td style="font-size:13px;max-width:260px;">${esc(r.desc)}</td>
-            <td style="text-align:right;font-family:'DM Mono',monospace;">${f(r.venta)}</td>
-            <td style="text-align:right;font-family:'DM Mono',monospace;color:var(--text3);">${f(r.costo)}</td>
-            <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:600;color:${(r.gan || 0) >= 0 ? '#237A4B' : 'var(--neg)'};">${f(r.gan)}</td>
-            <td style="text-align:right;">${r.editar ? `<button class="ei-btn" ${r.editar} title="Corregir el costo y la ganancia de esta venta">✎</button>` : ''}</td>
+            <td class="op-ticket">${esc(r.num)}<div>${esc(r.fecha || '')}</div></td>
+            <td class="op-cliente">${esc(r.cliente)}</td>
+            <td class="op-desc">${esc(r.desc)}<div class="op-meta">${[r.num, fechaCorta(r.fecha), r.cliente].filter(x => x && x !== '—').map(esc).join(' · ')}</div></td>
+            <td class="op-num op-venta" data-l="Venta">${f(r.venta)}</td>
+            <td class="op-num op-costo" data-l="Costo">${f(r.costo)}</td>
+            <td class="op-num op-gan${signo(r.gan)}" data-l="Ganancia">${f(r.gan)}</td>
+            <td class="op-editar">${r.editar ? `<button class="ei-btn" ${r.editar} title="Corregir el costo y la ganancia de esta venta" aria-label="Corregir el costo y la ganancia de esta venta">✎</button>` : ''}</td>
           </tr>`).join('')}
         </tbody>
-        <tfoot><tr style="border-top:2px solid var(--border);">
-          <td colspan="3" style="font-weight:600;">TOTAL · ${rows.length} operaciones</td>
-          <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:700;">${f(totV)}</td>
-          <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:700;color:var(--text3);">${f(totC)}</td>
-          <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:700;color:#237A4B;">${f(totG)}</td>
-          <td></td>
+        <tfoot><tr>
+          <td colspan="3" class="op-total">TOTAL · ${rows.length} ${rows.length === 1 ? 'operación' : 'operaciones'}</td>
+          <td class="op-num op-venta" data-l="Venta">${f(totV)}</td>
+          <td class="op-num op-costo" data-l="Costo">${f(totC)}</td>
+          <td class="op-num op-gan${signo(totG)}" data-l="Ganancia">${f(totG)}</td>
+          <td class="op-editar"></td>
         </tr></tfoot>
       </table></div>
     </div>`;
@@ -406,7 +412,7 @@ export function renderReporte() {
     <div class="metrics">
       <div class="metric"><div class="m-label">Ingresos ARS</div><div class="m-val" style="color:#237A4B">${contextoApp.fmtARS(totalIncARS)}</div><div class="m-sub">${incItems.length} ventas</div></div>
       <div class="metric"><div class="m-label">Gastos USD</div><div class="m-val">${contextoApp.fmtUSD(totalGastosUSD)}</div><div class="m-sub">${items.length} gastos</div></div>
-      <div class="metric"><div class="m-label">Ganancia bruta</div><div class="m-val" style="color:${totalGanARS >= 0 && totalGanUSD >= 0 ? '#237A4B' : 'var(--neg)'};font-size:14px;">${repGanStr}</div></div>
+      <div class="metric"><div class="m-label">Ganancia bruta</div><div class="m-val m-dual" style="color:${totalGanARS >= 0 && totalGanUSD >= 0 ? '#237A4B' : 'var(--neg)'};">${repGanStr}</div></div>
     </div>`;
   if (catArr.length) html += `<div class="card"><div class="card-title">Gastos por categoría (USD)</div>
     ${catArr.map(([cat, val], i) => `<div class="bar-row"><div class="bar-label" title="${esc(cat)}">${esc(cat)}</div><div class="bar-track"><div class="bar-fill" style="width:${Math.round(val / maxCat * 100)}%;background:${contextoApp.COLORS[i % contextoApp.COLORS.length]}"></div></div><div class="bar-val">${contextoApp.fmtUSD(val)}</div></div>`).join('')}

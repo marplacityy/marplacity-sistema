@@ -389,6 +389,9 @@ export function inicializarGastos() {
     contextoApp.currentPeriod = p;
     document.querySelectorAll('.ptab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
+    // En el celular los períodos van en una sola fila que se desliza: el elegido queda a la vista
+    const fila = btn.parentElement;
+    fila.scrollLeft += btn.getBoundingClientRect().left - fila.getBoundingClientRect().left - (fila.clientWidth - btn.offsetWidth) / 2;
     document.getElementById('rep-date-range').style.display = p === 'custom' ? 'flex' : 'none';
     renderReporte();
   };

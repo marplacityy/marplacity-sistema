@@ -6,9 +6,8 @@
 
       <!-- Period selector -->
       <div class="period-tabs">
-        <button class="ptab" data-click="setPeriod" data-args='["semana", "$this"]'>Esta semana</button>
         <button class="ptab active" data-click="setPeriod" data-args='["hoy", "$this"]'>Hoy</button>
-        <button class="ptab" data-click="setPeriod" data-args='["semana", "$this"]'>Semana</button>
+        <button class="ptab" data-click="setPeriod" data-args='["semana", "$this"]'>Esta semana</button>
         <button class="ptab" data-click="setPeriod" data-args='["mes", "$this"]'>Este mes</button>
         <button class="ptab" data-click="setPeriod" data-args='["mesant", "$this"]'>Mes anterior</button>
         <button class="ptab" data-click="setPeriod" data-args='["anio", "$this"]'>Este año</button>
@@ -47,7 +46,7 @@
           <div class="report-period-label" id="report-period-label"></div>
           <div id="ai-chat-messages"></div>
           <div class="chat-input-row">
-            <input type="text" id="ai-chat-input" placeholder="Preguntá algo más sobre tus datos..." data-enter="enviarPreguntaIA">
+            <input type="text" id="ai-chat-input" placeholder="Preguntá algo más..." data-enter="enviarPreguntaIA">
             <button class="chat-send-btn" id="ai-chat-send" data-click="enviarPreguntaIA">→</button>
           </div>
         </div>
