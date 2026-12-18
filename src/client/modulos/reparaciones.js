@@ -835,6 +835,16 @@ export function inicializarReparaciones() {
       setSyncDot('error');
     }
   };
+  // La lista la lee el cliente: lleva el PRECIO DE VENTA, nunca el costo (`valorUSD`; en
+  // consignación `precioUSD`, que es lo que se le debe al proveedor). Hasta el 18/12/2026
+  // un equipo sin precio de venta salía con su costo. Ahora sale como "consultar precio"
+  // y la ventana avisa cuáles son. Misma regla que las etiquetas (`etiquetas.js`): si el
+  // precio quedó sin pasar a USD, va en su moneda.
+  const precioDeLista = e => {
+    if (e.precioVentaUSD > 0) return { usd: Math.round(e.precioVentaUSD), texto: 'USD ' + Math.round(e.precioVentaUSD).toLocaleString('es-AR') };
+    if (e.precioVenta > 0) return e.moneda === 'ARS' ? { usd: null, texto: contextoApp.fmtARS(e.precioVenta) } : { usd: Math.round(e.precioVenta), texto: 'USD ' + Math.round(e.precioVenta).toLocaleString('es-AR') };
+    return { usd: null, texto: null };
+  };
   window.generarListaPrecios = function () {
     const disponibles = [...contextoApp.stockItems.filter(s => s.status === 'en_stock' && !s.refurb).map(s => ({
       nombre: s.nombre || '',
@@ -842,14 +852,15 @@ export function inicializarReparaciones() {
       color: s.color || '',
       bateria: s.bateria,
       ciclos: s.ciclos,
-      precio: Math.round(s.precioVentaUSD || s.valorUSD || 0)
+      // de un equipo del stock vale solo el precio que muestra su casillero "Venta u$s"
+      precio: precioDeLista({ precioVentaUSD: s.precioVentaUSD })
     })), ...contextoApp.consigItems.filter(x => x.status === 'en_stock').map(x => ({
       nombre: [x.producto, x.gb].filter(Boolean).join(' '),
       gb: x.gb || '',
       color: x.color || '',
       bateria: x.bateria,
       ciclos: x.ciclos,
-      precio: Math.round(x.precioVentaUSD || x.precioUSD || 0)
+      precio: precioDeLista(x)
     }))];
     if (!disponibles.length) {
       showToast('No hay equipos en stock.', true);
@@ -861,13 +872,17 @@ export function inicializarReparaciones() {
       e.rank = rankModelo(e.nombre);
       (e.rank ? iphones : otros).push(e);
     });
-    iphones.sort((a, b) => a.rank.gen - b.rank.gen || a.rank.variante - b.rank.variante || a.rank.cap - b.rank.cap || a.precio - b.precio);
+    // entre dos iguales, primero el más barato; el que no tiene precio en dólares va al final
+    const paraOrdenar = e => e.precio.usd ?? Infinity;
+    iphones.sort((a, b) => a.rank.gen - b.rank.gen || a.rank.variante - b.rank.variante || a.rank.cap - b.rank.cap || (paraOrdenar(a) === paraOrdenar(b) ? 0 : paraOrdenar(a) - paraOrdenar(b)));
     otros.sort((a, b) => contextoApp.COLL.compare(a.nombre, b.nombre));
-    const fmt = e => {
+    const nombreDe = e => {
       let nombre = e.nombre;
       if (e.gb && !nombre.toLowerCase().includes(e.gb.toLowerCase().replace(/\s/g, '')) && !nombre.toLowerCase().includes(e.gb.toLowerCase())) nombre += ' ' + e.gb;
-      nombre = nombre.replace(/(\d+)(gb|tb)/i, '$1 ' + '$2'.toUpperCase()).replace(/(\d+) (gb|tb)/i, (m, d, u) => d + ' ' + u.toUpperCase());
-      const lineas = [`▪️ ${nombre} — USD ${e.precio.toLocaleString('es-AR')}`];
+      return nombre.replace(/(\d+)(gb|tb)/i, '$1 ' + '$2'.toUpperCase()).replace(/(\d+) (gb|tb)/i, (m, d, u) => d + ' ' + u.toUpperCase());
+    };
+    const fmt = e => {
+      const lineas = [`▪️ ${nombreDe(e)} — ${e.precio.texto || 'consultar precio'}`];
       if (e.color) lineas.push(`▫️ Color: ${e.color}`);
       if (e.bateria) lineas.push(`▫️ Batería: ${e.bateria}%${e.ciclos ? ` (${e.ciclos} ciclos)` : ''}`);
       return lineas.join('\n');
@@ -876,6 +891,10 @@ export function inicializarReparaciones() {
     out += iphones.map(fmt).join('\n');
     if (otros.length) out += `\n\n📟 OTROS EQUIPOS\n` + otros.map(fmt).join('\n');
     document.getElementById('pl-text').value = out;
+    const sinPrecio = [...iphones, ...otros].filter(e => !e.precio.texto).map(nombreDe);
+    const aviso = document.getElementById('pl-aviso');
+    aviso.style.display = sinPrecio.length ? 'block' : 'none';
+    aviso.textContent = !sinPrecio.length ? '' : `⚠️ ${sinPrecio.length === 1 ? 'Este equipo no tiene precio de venta y sale' : `Estos ${sinPrecio.length} equipos no tienen precio de venta y salen`} como "consultar precio": ${sinPrecio.slice(0, 8).join(', ')}${sinPrecio.length > 8 ? ` y ${sinPrecio.length - 8} más` : ''}. ${sinPrecio.length === 1 ? 'Cargale' : 'Cargales'} el precio en Stock o en Consignación, o escribilo acá antes de copiar.`;
     document.getElementById('pl-modal').classList.add('open');
   };
   window.copiarLista = async function () {

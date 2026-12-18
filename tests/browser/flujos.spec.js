@@ -951,3 +951,48 @@ test('con "Publicar sola" los cambios llegan a la tienda sin tocar el botón, y 
   await expect(page.locator('#cat-estado')).toContainText('Tocá Publicar');
   expect(errores).toEqual([]);
 });
+
+test('la lista de precios lleva el precio de venta y nunca el costo', async ({ page }) => {
+  const errores = await preparar(page);
+  await entrar(page);
+  await page.evaluate(async () => {
+    const d = window.__datosPrueba, equipo = d.leer('stock/equipo-1');
+    await d.cargar('stock/con-precio', { ...equipo, nombre: 'iPhone 13', imei: '223456789012345', valorUSD: 251, precioVenta: null, precioVentaUSD: 330 });
+    await d.cargar('stock/sin-precio', { ...equipo, nombre: 'iPhone 12', imei: '323456789012345', valorUSD: 207, precioVenta: null, precioVentaUSD: null });
+    await d.cargar('consig/sin-precio', { fecha: d.fecha, proveedor: 'Prov', producto: 'iPhone 11', gb: '64GB', precioUSD: 153, status: 'en_stock' });
+    await d.cargar('consig/en-pesos', { fecha: d.fecha, proveedor: 'Prov', producto: 'iPad Air', moneda: 'ARS', precioUSD: 149, precioVenta: 450000, precioVentaUSD: null, status: 'en_stock' });
+  });
+  await ir(page, 'stock');
+  await page.locator('#page-stock button', { hasText: 'Lista de precios' }).click();
+  await expect(page.locator('#pl-modal')).toHaveClass(/open/);
+  const texto = await page.locator('#pl-text').inputValue();
+  expect(texto).toContain('iPhone 13 128 GB — USD 330');
+  expect(texto).toContain('iPhone 12 128 GB — consultar precio');
+  expect(texto).toContain('iPhone 11 64 GB — consultar precio');
+  expect(texto).toContain('iPad Air — $ 450.000');
+  // ni el costo de un equipo ni lo que se le debe al proveedor
+  for (const costo of ['251', '207', '153', '149', '400', '300']) expect(texto).not.toContain(costo);
+  await expect(page.locator('#pl-aviso')).toBeVisible();
+  await expect(page.locator('#pl-aviso')).toContainText('Estos 3 equipos no tienen precio de venta');
+  await expect(page.locator('#pl-aviso')).toContainText('iPhone 11 64 GB, iPhone 12 128 GB, iPhone 15 128 GB');
+  await page.locator('#pl-modal').evaluate(el => Promise.all(el.getAnimations({ subtree: true }).map(a => a.finished)));
+  await page.screenshot({ path: '.runtime/lista-precios.png' });
+
+  // con el precio cargado, el aviso se va
+  await page.evaluate(async () => {
+    const d = window.__datosPrueba;
+    await d.cargar('stock/sin-precio', { ...d.leer('stock/sin-precio'), precioVentaUSD: 290 });
+    await d.cargar('stock/equipo-1', { ...d.leer('stock/equipo-1'), precioVentaUSD: 550 });
+    await d.cargar('consig/sin-precio', { ...d.leer('consig/sin-precio'), precioVenta: 210, precioVentaUSD: 210 });
+  });
+  await expect.poll(async () => {
+    await page.evaluate(() => window.generarListaPrecios());
+    return page.locator('#pl-text').inputValue();
+  }).toContain('iPhone 12 128 GB — USD 290');
+  await expect.poll(async () => {
+    await page.evaluate(() => window.generarListaPrecios());
+    return page.locator('#pl-text').inputValue();
+  }).toContain('iPhone 15 128 GB — USD 550');
+  await expect(page.locator('#pl-aviso')).toBeHidden();
+  expect(errores).toEqual([]);
+});
