@@ -161,7 +161,10 @@ export function buildInitialPrompt(data) {
 Sé directo, específico con los números, y útil.`;
 }
 export function renderMarkdown(text) {
-  let html = text;
+  // Lo que escribe la IA va a parar a innerHTML: primero se escapa, y recién después se
+  // arma el formato. Sin esto, un nombre de producto o de cliente con HTML adentro que el
+  // modelo repita se ejecutaba en la sesión del dueño (en Pages no hay CSP que lo frene).
+  let html = esc(text);
   html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
   html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
   html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');

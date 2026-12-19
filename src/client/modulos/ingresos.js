@@ -4,7 +4,7 @@ import { ajustarInventarioPorCortesias } from './inventario.js';
 import { on } from '../../shared/seguridad.js';
 import { esc, showToast } from '../core/interfaz.js';
 import { setSyncDot, avisoVentana } from '../core/datos.js';
-import { addDoc, serverTimestamp, updateDoc, doc, deleteDoc } from 'firebase/firestore';
+import { addDoc, serverTimestamp, updateDoc, doc, writeBatch, increment } from 'firebase/firestore';
 import { handleStockFromIngreso } from './stock.js';
 import { gananciaVentaUSD } from './costos.js';
 
@@ -545,9 +545,12 @@ export function inicializarIngresos() {
     btn.disabled = true;
     btn.textContent = 'Guardando...';
     setSyncDot('syncing');
+    // La permuta entra al stock una sola vez: si al editar no se la tocó, no se vuelve a pasar.
+    const antes = contextoApp.ingresos.find(x => x.id === contextoApp.incEditingId) || null;
+    const mismaPermuta = !!(antes?.permuta && permuta) && ['descripcion', 'imei', 'valor', 'moneda'].every(k => String(antes.permuta[k] || '').trim() === String(permuta[k] || '').trim());
     try {
       await updateDoc(doc(contextoApp.db, 'ingresos', contextoApp.incEditingId), data);
-      handleStockFromIngreso(data); // fire and forget — non-blocking
+      handleStockFromIngreso(data, { sinPermuta: mismaPermuta, previo: antes }); // fire and forget — non-blocking
       showToast('Ingreso actualizado ✓');
       window.closeIncModal();
     } catch (e) {
@@ -570,26 +573,28 @@ export function inicializarIngresos() {
     if (!confirm(msg)) return;
     setSyncDot('syncing');
     try {
-      // ── Revertir stock de cada item (y las cortesías que salieron del inventario) ──
-      await ajustarInventarioPorCortesias(v.cortesias || [], []);
+      // ── Revertir stock de cada item y borrar la venta: todo junto o nada ──
+      // De a un paso, un fallo a mitad de camino dejaba la venta sin borrar con parte
+      // del stock ya devuelto, y al reintentar se devolvía otra vez.
+      const lote = writeBatch(contextoApp.db);
       for (const ci of v.items || []) {
         if (ci.tipo === 'inv') {
           // devolver unidades al inventario
           const p = contextoApp.invItems.find(x => x.id === ci.refId);
-          if (p) await updateDoc(doc(contextoApp.db, 'inventario', ci.refId), {
-            qty: (p.qty || 0) + (ci.qty || 1)
+          if (p) lote.update(doc(contextoApp.db, 'inventario', ci.refId), {
+            qty: increment(ci.qty || 1)
           });
         } else if (ci.tipo === 'eq') {
           // el equipo vuelve a estar en stock
           const s = contextoApp.stockItems.find(x => x.id === ci.refId);
-          if (s) await updateDoc(doc(contextoApp.db, 'stock', ci.refId), {
+          if (s) lote.update(doc(contextoApp.db, 'stock', ci.refId), {
             status: 'en_stock',
             fechaVenta: null,
             ingresoVentaNombre: null
           });
         } else if (ci.tipo === 'consig') {
           const x = contextoApp.consigItems.find(y => y.id === ci.refId);
-          if (x) await updateDoc(doc(contextoApp.db, 'consig', ci.refId), {
+          if (x) lote.update(doc(contextoApp.db, 'consig', ci.refId), {
             status: 'en_stock',
             fechaVenta: null
           });
@@ -602,7 +607,7 @@ export function inicializarIngresos() {
               fecha: contextoApp.today(),
               texto: 'Factura de cobro eliminada → saldo restaurado'
             }];
-            await updateDoc(doc(contextoApp.db, 'reparaciones', ci.refId), {
+            lote.update(doc(contextoApp.db, 'reparaciones', ci.refId), {
               saldo,
               sena: (r.precio || 0) - saldo,
               estado: 'avisado',
@@ -616,9 +621,12 @@ export function inicializarIngresos() {
         let match = null;
         if (v.permuta.imei) match = contextoApp.stockItems.find(s => (s.imei || '').trim() === (v.permuta.imei || '').trim() && s.status === 'en_stock');
         if (!match) match = contextoApp.stockItems.find(s => s.origenIngreso === v.nombre && s.status === 'en_stock' && s.nombre === (v.permuta.descripcion || ''));
-        if (match) await deleteDoc(doc(contextoApp.db, 'stock', match.id));
+        if (match) lote.delete(doc(contextoApp.db, 'stock', match.id));
       }
-      await deleteDoc(doc(contextoApp.db, 'ingresos', id));
+      lote.delete(doc(contextoApp.db, 'ingresos', id));
+      await lote.commit();
+      // Las cortesías vuelven al inventario recién con la venta borrada (no fallan: avisan).
+      await ajustarInventarioPorCortesias(v.cortesias || [], []);
       showToast('Factura eliminada — stock restaurado ✓');
       setSyncDot('ok');
     } catch (e) {

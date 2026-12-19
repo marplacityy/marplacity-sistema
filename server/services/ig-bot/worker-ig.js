@@ -220,7 +220,9 @@ async function procesarMensaje(ev, env) {
   let ia = { ...SIN_RESPUESTA };
   if (apagado) {
     ia = { ...APAGADO };
-    console.log('bot APAGADO desde el sistema — no se llama a la IA, el mensaje va a la bandeja');
+    // No se pudo leer el interruptor: no es que lo apagaron, y la bandeja lo tiene que decir.
+    if (cfg.sinLeer) ia.aviso = '⚠️ No se pudo leer el interruptor del bot (Firebase no respondió) — el bot no contestó';
+    console.log(cfg.sinLeer ? 'no se pudo leer el interruptor — no se llama a la IA, el mensaje va a la bandeja' : 'bot APAGADO desde el sistema — no se llama a la IA, el mensaje va a la bandeja');
   } else if (fueraDePrueba) {
     ia = { ...FUERA_DE_PRUEBA };
     console.log('modo prueba y', senderId, 'no esta autorizada — no se llama a la IA, va a la bandeja');
@@ -249,11 +251,13 @@ async function procesarMensaje(ev, env) {
   // segundos y su respuesta a mano entra por otro lado (el eco). Si ya escribió después
   // de este mensaje, o el chat quedó en pausa en el medio, lo redactado se tira: mandar
   // igual es contestarle encima. Pasó el 23/11/2026, con el bot recién prendido.
+  let seMetioMientras = false;
   if (ia.mensajes.length && idToken) {
     const ahora = await leerDoc(env, idToken, `conversaciones/${senderId}`);
     if (ahora && (chatPausado(ahora) || seMetioElDueno(ahora.historial, fechaMensaje))) {
       console.log('le contestaste vos mientras la IA pensaba — el bot no manda nada a', senderId);
       ia = { ...EN_MANO };
+      seMetioMientras = true;
     }
   }
 
@@ -308,7 +312,9 @@ async function procesarMensaje(ev, env) {
   // bot no vuelve a contestar ahi hasta que ella lo despause desde la bandeja.
   // La pausa por haber contestado a mano venció y el bot volvió a atender: el semáforo
   // de la bandeja tiene que quedar en verde.
-  if (previo && previo.botPausado === true && !pausado) {
+  // Salvo que se haya metido mientras la IA pensaba: esa pausa es nueva (la puso el eco
+  // de su respuesta) y sacarla acá dejaba al bot contestándole encima al mensaje siguiente.
+  if (previo && previo.botPausado === true && !pausado && !seMetioMientras) {
     doc.botPausado = false;
     doc.motivoPausa = null;
   }
@@ -663,18 +669,23 @@ export function nombreLindo(producto) {
  *   modo: 'prueba'       -> solo le contesta a las cuentas de cuentasPrueba
  *   modo: 'todos'        -> le contesta a cualquiera
  *
- * Si el doc no existe o no se puede leer, queda encendido y para todos: es el estado
- * inicial de cualquier instalacion, y `leerDoc` devuelve null en los dos casos, asi que
- * no se pueden distinguir. El respaldo duro sigue siendo sacar IG_TOKEN del panel.
+ * Si el doc NO EXISTE queda encendido y para todos: es el estado inicial de cualquier
+ * instalacion. Si no se pudo LEER (Firebase caido, sin cuota, el login del bot fallo) queda
+ * apagado: hasta el 19/12/2026 las dos cosas daban "encendido", y un hipo de Firestore
+ * hacia que el bot le contestara a todos con el interruptor apagado, en modo prueba o en
+ * un chat pausado (sin token tampoco se lee la conversacion). Los DM salen con IG_TOKEN,
+ * no con el token de Firebase, asi que "sin token no manda nada" no era cierto.
  */
 async function configDelBot(env) {
   const porDefecto = { activo: true, modo: 'todos', cuentasPrueba: [] };
+  const sinLeer = { activo: false, modo: 'todos', cuentasPrueba: [], sinLeer: true };
 
   const idToken = await tokenDelBot(env);
-  if (!idToken) return porDefecto;   // sin token no va a poder mandar nada igual
+  if (!idToken) return sinLeer;
 
-  const cfg = await leerDoc(env, idToken, 'config/bot');
-  if (!cfg) return porDefecto;
+  const { existe, doc: cfg } = await leerDocConEstado(env, idToken, 'config/bot');
+  if (existe === false) return porDefecto;
+  if (!cfg) { console.log('no se pudo leer config/bot: el bot no contesta hasta poder leerlo'); return sinLeer; }
   return {
     activo: cfg.activo !== false,
     modo: cfg.modo === 'prueba' ? 'prueba' : 'todos',
@@ -849,7 +860,7 @@ async function reanudar(request, env) {
   // la llamada a la IA se pagaba igual. Es el mismo agujero que tenia el webhook.
   const cfg = await configDelBot(env);
   if (!cfg.activo) {
-    return json({ error: 'el bot esta apagado desde el sistema: prendelo antes de retomar el chat' }, 409);
+    return json({ error: cfg.sinLeer ? 'no se pudo leer el interruptor del bot: probá de nuevo en un momento' : 'el bot esta apagado desde el sistema: prendelo antes de retomar el chat' }, cfg.sinLeer ? 503 : 409);
   }
 
   // El ultimo mensaje del cliente va como "el mensaje de ahora"; todo lo anterior, de
@@ -939,16 +950,24 @@ function campos(f) {
 }
 
 async function leerDoc(env, idToken, path) {
+  return (await leerDocConEstado(env, idToken, path)).doc;
+}
+
+/**
+ * Igual que `leerDoc`, pero dice si el doc no existe (`existe: false`) o si no se pudo
+ * leer (`existe: null`). Para casi todo da lo mismo; para el interruptor del bot no.
+ */
+async function leerDocConEstado(env, idToken, path) {
   const proj = env.FIREBASE_PROJECT;
   const url = `https://firestore.googleapis.com/v1/projects/${proj}/databases/(default)/documents/${path}`;
   try {
     const r = await fetch(url, { headers: { 'Authorization': `Bearer ${idToken}` } });
-    if (!r.ok) { console.log('no se pudo leer', path, r.status); return null; }
+    if (!r.ok) { console.log('no se pudo leer', path, r.status); return { existe: r.status === 404 ? false : null, doc: null }; }
     const d = await r.json();
-    return campos(d.fields);
+    return { existe: true, doc: campos(d.fields) };
   } catch (e) {
     console.log('error leyendo', path, e.message);
-    return null;
+    return { existe: null, doc: null };
   }
 }
 
@@ -1775,13 +1794,14 @@ async function guardarEnFirestore(doc, env) {
 async function firmaValida(raw, header, secret) {
   if (!header.startsWith('sha256=')) return false;
   const esperada = header.slice(7);
+  if (!/^[a-f0-9]{64}$/i.test(esperada)) return false;
 
+  // Con `verify`, como en el Worker de la tienda: compara en tiempo constante. Comparar
+  // los dos textos con === tarda distinto segun cuantos caracteres coinciden.
   const key = await crypto.subtle.importKey(
     'raw', new TextEncoder().encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']
+    { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']
   );
-  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(raw));
-  const hex = [...new Uint8Array(mac)].map(b => b.toString(16).padStart(2, '0')).join('');
-
-  return hex === esperada;
+  const firma = Uint8Array.from(esperada.match(/../g), par => parseInt(par, 16));
+  return crypto.subtle.verify('HMAC', key, firma, new TextEncoder().encode(raw));
 }

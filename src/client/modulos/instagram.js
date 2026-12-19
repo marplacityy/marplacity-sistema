@@ -4,7 +4,7 @@ import { on } from '../../shared/seguridad.js';
 import { contextoApp } from '../core/estado.js';
 import { esc, showToast, requiereDuenoDelLocal } from '../core/interfaz.js';
 import { setSyncDot } from '../core/datos.js';
-import { setDoc, serverTimestamp, updateDoc, doc, getDocs, writeBatch } from 'firebase/firestore';
+import { setDoc, serverTimestamp, updateDoc, doc, getDoc, getDocs, writeBatch } from 'firebase/firestore';
 import { workerHeaders } from './reportes.js';
 import { chatPausado, PAUSA_EN_MANO, HORAS_EN_MANO } from '../../shared/pausa-bot.js';
 
@@ -527,7 +527,26 @@ export function inicializarInstagram() {
       // Lo que aprobaste entra al hilo igual que lo que manda el bot: si no, el chat de
       // la próxima vez que escriba este cliente aparece sin tus respuestas en el medio.
       // El tope es el mismo que usa el Worker (MAX_HISTORIAL).
-      const historial = [...(Array.isArray(x.historial) ? x.historial : []), ...mensajes.map(t => ({
+      //
+      // Se parte de lo que hay AHORA en el doc y no de la copia de antes de mandar:
+      // mientras los DM salían, el eco de los primeros ya pudo haber entrado al hilo por el
+      // Worker, como escrito por vos y con su pausa. Pisar el hilo con la copia vieja
+      // borraba esas líneas, y la pausa —que vence midiendo tu última línea— no vencía
+      // nunca: el bot quedaba callado en ese chat hasta tocar el semáforo.
+      let previo = Array.isArray(x.historial) ? x.historial : [];
+      try {
+        const fresco = await getDoc(doc(contextoApp.db, 'conversaciones', id));
+        if (fresco.exists() && Array.isArray(fresco.data().historial)) previo = fresco.data().historial;
+      } catch (e) { /* sin red para releer: se sigue con la copia que hay */ }
+      // Lo que el eco ya anotó no se repite.
+      const yaAnotados = previo.filter(h => h && h.de !== 'cliente').slice(-10).map(h => String(h.texto || '').trim());
+      const nuevas = mensajes.filter(t => {
+        const i = yaAnotados.indexOf(t.slice(0, 1000).trim());
+        if (i === -1) return true;
+        yaAnotados.splice(i, 1);
+        return false;
+      });
+      const historial = [...previo, ...nuevas.map(t => ({
         de: 'bot',
         texto: t,
         fecha: new Date()

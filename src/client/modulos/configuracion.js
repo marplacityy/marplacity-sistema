@@ -75,7 +75,10 @@ export function inicializarConfiguracion() {
 
   // Fuente única de las colecciones del usuario: la usan el backup y el borrado.
   // Si agregás una colección al sistema, sumala acá o va a quedar fuera del backup.
-  contextoApp.TODAS_LAS_COLS = [['gastos', contextoApp.gastosCol], ['ingresos', contextoApp.ingresosCol], ['amorts', contextoApp.amortsCol], ['stock', contextoApp.stockCol], ['consig', contextoApp.consigCol], ['pagos_consig', contextoApp.pagosCol], ['gastos_fijos', contextoApp.fijosCol], ['pagos_fijos', contextoApp.pagosFijosCol], ['reparaciones', contextoApp.repCol], ['inventario', contextoApp.invCol], ['clientes', contextoApp.clientesCol], ['cierres', contextoApp.cierresCol], ['cola_impresion', contextoApp.colaCol], ['encargues', contextoApp.encarguesCol], ['repuestos', contextoApp.repuestosCol], ['precios_repuestos', contextoApp.preciosRepCol]];
+  contextoApp.TODAS_LAS_COLS = [['gastos', contextoApp.gastosCol], ['ingresos', contextoApp.ingresosCol], ['amorts', contextoApp.amortsCol], ['stock', contextoApp.stockCol], ['consig', contextoApp.consigCol], ['pagos_consig', contextoApp.pagosCol], ['gastos_fijos', contextoApp.fijosCol], ['pagos_fijos', contextoApp.pagosFijosCol], ['reparaciones', contextoApp.repCol], ['inventario', contextoApp.invCol], ['clientes', contextoApp.clientesCol], ['cierres', contextoApp.cierresCol], ['cola_impresion', contextoApp.colaCol], ['encargues', contextoApp.encarguesCol], ['repuestos', contextoApp.repuestosCol], ['precios_repuestos', contextoApp.preciosRepCol], ['listas_precios', contextoApp.listasCol]];
+  // Lo que escriben los Workers (facturas con CAE, pedidos de la tienda): el dueño no lo
+  // puede borrar, pero en el backup tiene que estar.
+  contextoApp.COLS_SOLO_BACKUP = [['comprobantes', contextoApp.comprobantesCol], ['pedidos', contextoApp.pedidosCol]];
   window.exportarBackup = async function () {
     const btn = document.getElementById('btn-export');
     if (btn) {
@@ -91,7 +94,7 @@ export function inicializarConfiguracion() {
         email: contextoApp.auth.currentUser && contextoApp.auth.currentUser.email || null,
         colecciones: {}
       };
-      for (const [nombre, col] of contextoApp.TODAS_LAS_COLS) {
+      for (const [nombre, col] of [...contextoApp.TODAS_LAS_COLS, ...contextoApp.COLS_SOLO_BACKUP]) {
         const snap = await getDocs(contextoApp.myQ(col));
         data.colecciones[nombre] = snap.docs.map(d => ({
           id: d.id,

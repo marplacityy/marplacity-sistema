@@ -265,7 +265,8 @@ async function verPedido(id, env) {
   if (!idToken) return json({ error: 'la tienda no se pudo loguear a Firebase' }, 503);
   let d = await leerDoc(env, idToken, `pedidos/${id}`);
   if (!d) return json({ error: 'no existe' }, 404);
-  if (d.estado === 'creado') {
+  // También si quedó pendiente o rechazado: el cliente puede haber reintentado y pagado.
+  if (['creado', 'pendiente', 'rechazado'].includes(d.estado)) {
     try {
       if (d.pago === 'tarjeta' && d.stripe?.sessionId) await actualizarSesionStripe(env, d.stripe.sessionId);
       if (d.pago === 'mp') await buscarPagoMP(env, id);
@@ -521,6 +522,8 @@ async function actualizarPago(env, paymentId) {
   const estado = ESTADO_MP[pago.status] || 'pendiente';
   // Un pago aprobado no vuelve a "pendiente" por un aviso viejo que llegue después.
   if (['pagado', 'entregado', 'cancelado', 'devuelto'].includes(pedido.estado) && estado !== 'devuelto') return;
+  // Nada nuevo que anotar (la página del pedido vuelve a preguntar cada vez que se abre).
+  if (pedido.estado === estado && pedido.mp?.paymentId === String(pago.id) && pedido.mp?.status === pago.status) return;
 
   await escribirDoc(env, idToken, `pedidos/${pedidoId}`, {
     estado,
@@ -675,6 +678,9 @@ async function marcarDevueltoStripe(env, paymentIntent) {
 
 // ── Firebase ─────────────────────────────────────────────────
 
+/** Los estados de un pago de Mercado Pago que todavía no cobraron nada. */
+const PAGO_MP_SIN_COBRAR = ['rejected', 'cancelled', 'pending', 'in_process', 'authorized'];
+
 /** Un pago auténtico también debe pertenecer a este pedido y cubrir su importe. */
 export function pagoCorresponde(pedido, pago, metodo, ownerUid) {
   if (!pedido || !ownerUid || pedido.userId !== ownerUid || pedido.pago !== metodo) return false;
@@ -682,7 +688,15 @@ export function pagoCorresponde(pedido, pago, metodo, ownerUid) {
   const esperado = centavos(metodo === 'mp' ? pedido.montoARS : pedido.montoUSD);
   const recibido = metodo === 'mp' ? centavos(pago.transaction_amount) : pago.amount_total;
   if (!Number.isSafeInteger(esperado) || esperado <= 0 || recibido !== esperado) return false;
-  if (metodo === 'mp') return pago.currency_id === 'ARS' && (!pedido.mp?.paymentId || pedido.mp.paymentId === String(pago.id));
+  // El pedido queda atado a UN pago recién cuando ese pago movió plata. Si el que está
+  // anotado fue un intento rechazado o sigue pendiente, el cliente puede haber reintentado
+  // con otra tarjeta en el mismo checkout: ese pago es otro id, y sin esto el pedido
+  // quedaba "rechazado" para siempre aunque estuviera cobrado.
+  if (metodo === 'mp') {
+    const anotado = pedido.mp?.paymentId;
+    const mismoPago = !anotado || anotado === String(pago.id) || PAGO_MP_SIN_COBRAR.includes(pedido.mp.status);
+    return pago.currency_id === 'ARS' && mismoPago;
+  }
   return pago.currency === 'usd' && !!pedido.stripe?.sessionId && pedido.stripe.sessionId === pago.id;
 }
 

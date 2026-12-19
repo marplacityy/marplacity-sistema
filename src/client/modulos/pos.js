@@ -5,7 +5,7 @@ import { on } from '../../shared/seguridad.js';
 import { esc, showToast } from '../core/interfaz.js';
 import { setSyncDot } from '../core/datos.js';
 import { resolverCliente } from './clientes.js';
-import { addDoc, serverTimestamp, updateDoc, doc } from 'firebase/firestore';
+import { addDoc, serverTimestamp, doc, writeBatch } from 'firebase/firestore';
 import { handleStockFromIngreso } from './stock.js';
 
 export function costoCortesiasUSD() {
@@ -743,27 +743,29 @@ export function inicializarPos() {
       venta.clienteId = cl ? cl.id : null;
       venta.clienteNombre = cl ? cl.nombre : 'Consumidor final';
 
-      // 1. Guardar venta como ingreso
-      await addDoc(contextoApp.ingresosCol, contextoApp.withUser({
+      // 1 y 2. La venta y lo que descuenta se guardan juntos, o no se guarda nada.
+      // Antes iban de a uno: si fallaba un paso (un equipo que otra compu ya había
+      // borrado, por ejemplo) la venta quedaba guardada, el carrito seguía en pantalla
+      // y cada "Cobrar" de nuevo cargaba la misma venta otra vez.
+      const lote = writeBatch(contextoApp.db);
+      lote.set(doc(contextoApp.ingresosCol), contextoApp.withUser({
         ...venta,
         createdAt: serverTimestamp()
       }));
-
-      // 2. Descontar / marcar vendidos
       for (const ci of contextoApp.cart) {
         if (ci.tipo === 'inv') {
           const p = contextoApp.invItems.find(x => x.id === ci.refId);
-          if (p) await updateDoc(doc(contextoApp.db, 'inventario', ci.refId), {
+          if (p) lote.update(doc(contextoApp.db, 'inventario', ci.refId), {
             qty: Math.max(0, (p.qty || 0) - ci.qty)
           });
         } else if (ci.tipo === 'eq') {
-          await updateDoc(doc(contextoApp.db, 'stock', ci.refId), {
+          lote.update(doc(contextoApp.db, 'stock', ci.refId), {
             status: 'vendido',
             fechaVenta: contextoApp.today(),
             ingresoVentaNombre: nombreVenta
           });
         } else if (ci.tipo === 'consig') {
-          await updateDoc(doc(contextoApp.db, 'consig', ci.refId), {
+          lote.update(doc(contextoApp.db, 'consig', ci.refId), {
             status: 'vendido',
             fechaVenta: contextoApp.today()
           });
@@ -774,7 +776,7 @@ export function inicializarPos() {
               fecha: contextoApp.today(),
               texto: `Saldo cobrado (venta #V-${numVenta}) → Retirado`
             }];
-            await updateDoc(doc(contextoApp.db, 'reparaciones', ci.refId), {
+            lote.update(doc(contextoApp.db, 'reparaciones', ci.refId), {
               sena: r.precio,
               saldo: 0,
               estado: 'retirado',
@@ -783,6 +785,7 @@ export function inicializarPos() {
           }
         }
       }
+      await lote.commit();
       // Las cortesías salen del inventario después del carrito: el carrito escribe
       // cantidades absolutas y esto incrementa, así no se pisan.
       await ajustarInventarioPorCortesias([], cortesias);

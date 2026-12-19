@@ -213,37 +213,14 @@ service cloud.firestore {
       allow update, delete: if owns();
     }
 
-    // Listas de precios de proveedores. El dueño las carga desde el sistema
-    // (ver esColeccionDeDatos); el bot solo las lee para cotizar.
-    match /listas_precios/{docId} {
-      allow read: if esBot() && datoDelLocal();
-    }
-
-    // Stock. El bot solo lee, para saber que hay disponible en el local.
-    // OJO: estos documentos incluyen el costo. El Worker filtra y solo le pasa
-    // a la IA el precio de venta, pero el permiso es sobre el doc entero.
-    match /stock/{docId} {
-      allow read: if esBot() && datoDelLocal();
-    }
-
-    // Consignacion: equipos de un proveedor que estan en el local para vender. Para el
-    // cliente son un celular mas, al lado de los propios, asi que el bot los tiene que
-    // ver igual que `stock`. Hasta el 23/08/2026 no podia, y la mitad de los equipos que
-    // el local tenia para vender no existian para el.
-    // OJO: estos documentos incluyen el costo y el proveedor. El Worker filtra y solo le
-    // pasa a la IA el precio de venta, pero el permiso es sobre el doc entero.
-    match /consig/{docId} {
-      allow read: if esBot() && datoDelLocal();
-    }
-
-    // Inventario: accesorios (cargadores, fundas, vidrios, cables). El bot solo lee,
-    // para saber que hay y a que precio. Hasta el 23/08/2026 no podia, y decia que no
-    // tenia cargadores mientras estaban cargados aca.
-    // OJO: igual que stock, estos documentos incluyen el costo. El Worker filtra y solo
-    // le pasa a la IA el precio de venta, pero el permiso es sobre el doc entero.
-    match /inventario/{docId} {
-      allow read: if esBot() && datoDelLocal();
-    }
+    // Stock, consignacion, inventario y listas de precios: el bot NO los lee.
+    //
+    // Hasta el 22/11/2026 cotizaba leyendo esas cuatro colecciones, y tenia permiso de
+    // lectura sobre los documentos enteros: costo, proveedor e IMEI incluidos. Desde esa
+    // fecha lo unico que sabe de productos y precios es lo publicado en la tienda
+    // (catalogo/publico), asi que el permiso quedo de mas y se saco el 19/12/2026: si se
+    // filtra el token del bot, ya no se lleva los costos ni a quien se le compra.
+    // El dueño las sigue leyendo y escribiendo por la regla general de mas abajo.
 
     // Colecciones de datos: todas siguen el mismo patron userId.
     function esColeccionDeDatos(col) {

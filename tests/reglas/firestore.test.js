@@ -69,9 +69,11 @@ test('el dueño cierra pedidos pero no falsifica su cobro ni cambia sus importes
 
 test('usuarios de servicio solo acceden a los datos del local que atienden', async () => {
   const bot = db('s8mcf3uMoBc0S3G2HMR9htqLU403');
-  await assertSucceeds(getDoc(doc(bot, 'stock/equipo')));
+  // El bot ya no lee stock, consignación, inventario ni listas: solo lo publicado en la tienda.
+  await assertFails(getDoc(doc(bot, 'stock/equipo')));
   await assertFails(getDoc(doc(bot, 'stock/ajeno')));
-  await assertSucceeds(getDocs(query(collection(bot, 'stock'), where('userId', '==', 'dueno'))));
+  await assertFails(getDocs(query(collection(bot, 'stock'), where('userId', '==', 'dueno'))));
+  await assertSucceeds(getDoc(doc(bot, 'catalogo/publico')));
   // La query del cron de seguimientos (paraSeguir en worker-ig.js): listar conversaciones
   // solo pasa con el filtro por userId del local; sin el, 403 aunque todas sean del local.
   await assertSucceeds(getDocs(query(collection(bot, 'conversaciones'), where('userId', '==', 'dueno'), where('seguimientoEnviado', '==', false))));

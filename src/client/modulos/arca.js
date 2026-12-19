@@ -137,6 +137,7 @@ function htmlComprobante(c, {
       ↩️ Esta factura fue revertida con la <b>nota de crédito ${String(c.notaCredito.ptoVta).padStart(4, '0')}-${String(c.notaCredito.cbteNro).padStart(8, '0')}</b>.
       La factura sigue existiendo y sigue siendo válida: lo que la deja sin efecto es la nota de crédito.
     </div>` : ''}
+    ${c.sinGuardar ? `<div class="proveedor-alerta alerta-urgente" style="margin-top:10px;"><b>Está autorizado por ARCA, pero no se pudo guardar en el sistema.</b> No lo emitas de nuevo: descargá el PDF ahora y anotá el número y el CAE.</div>` : ''}
     ${c.manual ? `<div style="font-size:11.5px;color:var(--text3);margin-top:8px;">Emitido a mano desde el Facturador, sin una venta asociada.</div>` : ''}
     ${emitida ? `<div class="pos-actions" style="margin-top:12px;">
            ${conNotaCredito && !c.notaCredito && !c.esNotaCredito ? `<button class="pos-btn-cancel" ${on('click', 'emitirNotaCreditoArca', c.id || '')}>↩️ Nota de crédito</button>` : ''}

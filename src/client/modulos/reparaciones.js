@@ -5,7 +5,7 @@ import { esc, showToast } from '../core/interfaz.js';
 import { populateClientesDL, resolverCliente } from './clientes.js';
 import { populateRepuestoSelects, renderRepuestosTags, origenRep, ajustarStockRepuesto, costoRepuestosUSD } from './costos.js';
 import { parse3uReport } from './stock.js';
-import { setDoc, addDoc, serverTimestamp, updateDoc, doc, deleteDoc } from 'firebase/firestore';
+import { setDoc, addDoc, serverTimestamp, updateDoc, doc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { setSyncDot, textoVentana } from '../core/datos.js';
 import { imprimirTicketVenta, printTicket80 } from './pos.js';
 import { waNumber, waTpl } from './whatsapp.js';
@@ -1070,21 +1070,25 @@ export function inicializarReparaciones() {
           seconds: Date.now() / 1000
         }
       };
-      await addDoc(contextoApp.ingresosCol, contextoApp.withUser({
-        ...venta,
-        createdAt: serverTimestamp()
-      }));
       const hist = [...(r.historial || []), {
         fecha: contextoApp.today(),
         texto: `💰 Saldo cobrado y facturado (#V-${numVenta}) → Retirado`
       }];
-      await updateDoc(doc(contextoApp.db, 'reparaciones', r.id), {
+      // La venta y el retiro van juntos: si se guardaba la venta y fallaba el ticket,
+      // el saldo seguía pendiente y cobrarlo de nuevo cargaba la venta otra vez.
+      const lote = writeBatch(contextoApp.db);
+      lote.set(doc(contextoApp.ingresosCol), contextoApp.withUser({
+        ...venta,
+        createdAt: serverTimestamp()
+      }));
+      lote.update(doc(contextoApp.db, 'reparaciones', r.id), {
         sena: r.precio || 0,
         saldo: 0,
         estado: 'retirado',
         fechaRetiro: contextoApp.today(),
         historial: hist
       });
+      await lote.commit();
       showToast(`Factura #V-${numVenta} generada ✓`);
       if (imprimir) imprimirTicketVenta(venta);
       window.closeCR();

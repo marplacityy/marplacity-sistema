@@ -37,12 +37,21 @@ function movsCaja(fecha) {
   contextoApp.encarguesItems.filter(x => x.fechaEncargue === fecha && (x.sena || 0) > 0).forEach(x => {
     add(x.senaMedio || 'Seña encargue', x.moneda || 'USD', x.sena, 0);
   });
-  // Señas de reparaciones recibidas hoy
+  // Señas de reparaciones recibidas hoy.
+  // Al cobrar el saldo, `sena` pasa a valer el precio entero (cobrarRep, cobrarPos), y ese
+  // cobro ya entra por los medios de su venta. Lo que se cobró así se resta: si no, una
+  // reparación recibida y retirada el mismo día se contaba dos veces, y la de otro día le
+  // inflaba la caja al día en que se recibió.
+  const cobradoPorVenta = new Map();
+  contextoApp.ingresos.forEach(v => (v.items || []).forEach(ci => {
+    if (ci.tipo === 'rep' && ci.refId) cobradoPorVenta.set(ci.refId, (cobradoPorVenta.get(ci.refId) || 0) + (ci.precio || 0) * (ci.qty || 1));
+  }));
   contextoApp.reps.filter(r => r.fecha === fecha && (r.sena || 0) > 0 && r.origen !== 'repairdesk').forEach(r => {
-    add(r.medio || 'Seña reparación', r.moneda || 'ARS', r.sena, 0);
+    const sena = Math.round(((r.sena || 0) - (cobradoPorVenta.get(r.id) || 0)) * 100) / 100;
+    if (sena > 0) add(r.medio || 'Seña reparación', r.moneda || 'ARS', sena, 0);
   });
-  // SALIDAS: gastos del día
-  contextoApp.gastos.filter(g => g.fecha === fecha).forEach(g => {
+  // SALIDAS: gastos del día. Los que están "pendientes" todavía no se pagaron: no son plata que salió.
+  contextoApp.gastos.filter(g => g.fecha === fecha && g.pagado !== false).forEach(g => {
     add(g.medio || 'Sin especificar', g.moneda || 'ARS', 0, g.monto || 0);
   });
   // Pagos a consignación del día

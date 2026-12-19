@@ -4,7 +4,7 @@ import { on } from '../../shared/seguridad.js';
 import { showToast, esc } from '../core/interfaz.js';
 import { setSyncDot } from '../core/datos.js';
 import { resolverCliente } from './clientes.js';
-import { addDoc, serverTimestamp, updateDoc, doc } from 'firebase/firestore';
+import { addDoc, serverTimestamp, updateDoc, doc, writeBatch } from 'firebase/firestore';
 import { waNumber } from './whatsapp.js';
 import { imprimirTicketVenta } from './pos.js';
 
@@ -313,19 +313,23 @@ export function inicializarEncargues() {
           seconds: Date.now() / 1000
         }
       };
-      await addDoc(contextoApp.ingresosCol, contextoApp.withUser({
+      // La venta, el equipo y el encargue van juntos: si se guardaba la venta y fallaba
+      // lo demás, el encargue seguía pendiente y entregarlo de nuevo cargaba otra venta.
+      const lote = writeBatch(contextoApp.db);
+      lote.set(doc(contextoApp.ingresosCol), contextoApp.withUser({
         ...venta,
         createdAt: serverTimestamp()
       }));
-      if (eq) await updateDoc(doc(contextoApp.db, 'stock', eq.id), {
+      if (eq) lote.update(doc(contextoApp.db, 'stock', eq.id), {
         status: 'vendido',
         fechaVenta: contextoApp.today()
       });
-      await updateDoc(doc(contextoApp.db, 'encargues', contextoApp.entId), {
+      lote.update(doc(contextoApp.db, 'encargues', contextoApp.entId), {
         estado: 'entregado',
         numVenta,
         fechaEntrega: contextoApp.today()
       });
+      await lote.commit();
       showToast(`Factura #V-${numVenta} generada ✓ — encargue entregado`);
       if (imprimir) imprimirTicketVenta(venta);
       window.closeEnt();

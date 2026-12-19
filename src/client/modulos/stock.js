@@ -13,15 +13,24 @@ import { sugerirModelos } from '../../shared/modelos-apple.js';
 export
 // ── Stock permutas ────────────────────────────────────
 
-async function handleStockFromIngreso(inc) {
+async function handleStockFromIngreso(inc, { sinPermuta = false, previo = null } = {}) {
   try {
     // 1. Permuta → add to stock
-    if (inc.permuta && (inc.permuta.descripcion || inc.permuta.imei)) {
+    // `sinPermuta`: se está editando un ingreso cuya permuta no cambió. El equipo ya
+    // entró cuando se cargó; volver a pasarlo lo duplicaba (sin IMEI) o lo devolvía al
+    // stock aunque ya se hubiera revendido (con IMEI).
+    if (!sinPermuta && inc.permuta && (inc.permuta.descripcion || inc.permuta.imei)) {
       const imei = (inc.permuta.imei || '').trim();
       // Use local stockItems to check for existing — already loaded at this point
       let existingId = null;
       if (imei && contextoApp.stockItems.length > 0) {
         const ex = contextoApp.stockItems.find(s => (s.imei || '').trim() === imei);
+        if (ex) existingId = ex.id;
+      }
+      // Permuta corregida en un ingreso que ya existía y sin IMEI para buscarla: es el
+      // equipo que entró con la versión anterior (el mismo criterio con que se la revierte).
+      if (!existingId && previo?.permuta) {
+        const ex = contextoApp.stockItems.find(s => s.status === 'en_stock' && s.origenIngreso === (previo.nombre || '') && s.nombre === (previo.permuta.descripcion || ''));
         if (ex) existingId = ex.id;
       }
       const entry = {

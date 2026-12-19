@@ -205,7 +205,16 @@ export async function emitirComprobante(env, ent, cuit, idToken, ta, pedido, tab
       // PDF o la nota de credito sin tener que reconstruirlo por su cuenta.
       const path = docComprobante(cuit, ent.clave, ptoVta, cbteTipo, guardado.cbteNro);
       guardado.id = path.split('/')[1];
-      await escribirDoc(env, idToken, path, guardado);
+      try {
+        await escribirConReintento(env, idToken, path, guardado);
+      } catch (e) {
+        // Un rechazo no guardado se puede volver a pedir. Un comprobante con CAE no:
+        // contestar "fallo" haria que lo emitan de nuevo, con otro numero y otro CAE.
+        // Se devuelve igual, avisando que no quedo en la base.
+        if (!r.autorizado) throw e;
+        console.log(`CAE ${r.cae} para ${ptoVta}-${guardado.cbteNro} SIN GUARDAR en Firestore: ${e.message}`);
+        guardado.sinGuardar = true;
+      }
 
       if (r.autorizado) {
         console.log(`CAE ${r.cae} para ${letra} ${ptoVta}-${guardado.cbteNro}` +
@@ -218,6 +227,17 @@ export async function emitirComprobante(env, ent, cuit, idToken, ta, pedido, tab
       return guardado;
     }
   });
+}
+
+/** Guarda en Firestore insistiendo un poco: lo que se guarda aca ya no se puede volver a pedir. */
+async function escribirConReintento(env, idToken, path, obj) {
+  for (let intento = 1; ; intento++) {
+    try { return await escribirDoc(env, idToken, path, obj); }
+    catch (e) {
+      if (intento >= 3) throw e;
+      await new Promise(listo => setTimeout(listo, 400 * intento));
+    }
+  }
 }
 
 /**
@@ -246,11 +266,23 @@ export async function emitirNotaCredito(env, ent, cuit, idToken, ta, { comproban
   const cbteTipo = NOTA_CREDITO_DE[orig.cbteTipo];
   if (!cbteTipo) throw new Error(`no se que nota de credito le corresponde al tipo ${orig.cbteTipo}`);
 
+  // La factura guarda los renglones como se cargaron, y el Facturador a mano los puede
+  // cargar netos (el IVA se suma encima). Recalcularlos siempre como precios finales
+  // emitia la nota de credito por menos que la factura —121.000 contra 100.000— y un
+  // comprobante con CAE no se corrige. Se usa el modo que reproduce el total original, y
+  // si ninguno lo da, no se emite nada.
+  const precioIncluyeIva = [true, false].find(modo =>
+    Math.abs(calcularTotales(orig.items, tablas.iva, { precioIncluyeIva: modo }).impTotal - orig.impTotal) <= 0.01);
+  if (precioIncluyeIva === undefined) {
+    throw new Error('los renglones guardados de esa factura no dan su total: no se emite una nota de credito por otro importe');
+  }
+
   const nc = await emitirComprobante(env, ent, cuit, idToken, ta, {
     ptoVta: orig.ptoVta,
     cbteTipo,
     cliente: orig.cliente,
     items: orig.items,
+    precioIncluyeIva,
     ventaId: orig.ventaId,
     // Va con fecha de hoy y no con la de la factura: la fecha tiene que ser correlativa
     // con el ultimo comprobante de ESTE tipo, y ademas la reversion pasa hoy.
@@ -262,9 +294,15 @@ export async function emitirNotaCredito(env, ent, cuit, idToken, ta, { comproban
   // La factura queda marcada, para que no se pueda revertir dos veces y para que el
   // sistema lo muestre sin tener que salir a buscar.
   if (nc.estado === 'emitida') {
-    await escribirDoc(env, idToken, `comprobantes/${comprobanteId}`, {
-      notaCredito: { ptoVta: nc.ptoVta, cbteTipo: nc.cbteTipo, cbteNro: nc.cbteNro, cae: nc.cae, emitidaEn: nc.emitidoEn },
-    });
+    try {
+      await escribirConReintento(env, idToken, `comprobantes/${comprobanteId}`, {
+        notaCredito: { ptoVta: nc.ptoVta, cbteTipo: nc.cbteTipo, cbteNro: nc.cbteNro, cae: nc.cae, emitidaEn: nc.emitidoEn },
+      });
+    } catch (e) {
+      // La nota de credito ya tiene CAE: si esto contestara "fallo", la emitirian otra vez.
+      console.log(`la factura ${comprobanteId} no quedo marcada como revertida: ${e.message}`);
+      nc.sinGuardar = true;
+    }
   }
   return nc;
 }
