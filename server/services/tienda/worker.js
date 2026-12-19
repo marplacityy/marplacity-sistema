@@ -40,7 +40,7 @@
  * publicó el dueño. Un cliente que edite el HTML no puede pagar menos.
  */
 
-import { leerDoc, escribirDoc } from '../facturador/firestore.js';
+import { leerDoc, escribirDoc, crearSiNoExiste } from '../facturador/firestore.js';
 import { fotosParaProducto, candidatosDeFotos, traerFotos, urlPublicaSegura, leerFoto, leerFotoDeTienda } from './fotos.js';
 import { mejorarProductos, textoConIA, proveedoresCargados, PROVEEDORES_IA } from './ia.js';
 import { TIENDA_PUBLICA } from '../../../src/shared/sitio.js';
@@ -196,6 +196,49 @@ export function montoDelPedido(producto, pago, cobro) {
   return { montoUSD: usd, montoARS: null, tc };
 }
 
+// ── Reserva de las unidades únicas ───────────────────────────
+//
+// Un equipo usado es una sola unidad. Sin reserva, dos clientes que lo compraban casi a
+// la vez pagaban los dos. Cada unidad única del carrito toma un candado en
+// `reservas/{hash del id}` que apunta al pedido; otro pedido solo puede tomarlo cuando
+// el anterior se cayó: rechazado, cancelado, devuelto, o sin pagar pasado su plazo.
+
+const MIN_PARA_PAGAR = 35;           // el link de pago vence a los 30 (Stripe pide 30 o más)
+const DIAS_PAGO_PENDIENTE = 3;       // pago en efectivo de MP (Rapipago, Pago Fácil)
+
+/** ¿La reserva de este pedido ya no vale? Exportado para el test. */
+export function reservaLiberada(pedido, ahora = Date.now()) {
+  if (!pedido) return true;
+  if (['rechazado', 'cancelado', 'devuelto'].includes(pedido.estado)) return true;
+  const desde = Date.parse(pedido.actualizado || pedido.creado || '') || 0;
+  const min = (ahora - desde) / 60000;
+  if (pedido.estado === 'creado') return min > MIN_PARA_PAGAR;
+  if (pedido.estado === 'pendiente') return min > DIAS_PAGO_PENDIENTE * 1440;
+  return false; // reservado (efectivo en el local), pagado, entregado
+}
+
+async function idDeReserva(productoId) {
+  const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(productoId)));
+  return [...new Uint8Array(h)].slice(0, 16).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Toma la reserva de cada unidad única del carrito, o devuelve el nombre de la ocupada. */
+async function reservarUnicos(env, idToken, lineas, productos, pedidoId) {
+  for (const l of lineas) {
+    const producto = (productos || []).find(x => x && x.id === l.id);
+    if (cantidadMaxima(producto) !== 1) continue;
+    const path = `reservas/${await idDeReserva(l.id)}`;
+    const reserva = { userId: env.OWNER_UID, productoId: l.id, pedidoId, creado: new Date().toISOString() };
+    if (await crearSiNoExiste(env, idToken, path, reserva)) continue;
+    const vieja = await leerDoc(env, idToken, path);
+    if (vieja?.pedidoId === pedidoId) continue;
+    const suPedido = vieja?.pedidoId ? await leerDoc(env, idToken, `pedidos/${vieja.pedidoId}`) : null;
+    if (!reservaLiberada(suPedido)) return l.nombre || 'ese equipo';
+    await escribirDoc(env, idToken, path, reserva);
+  }
+  return null;
+}
+
 async function crearPedido(request, env, url) {
   let body;
   try { body = await request.json(); } catch { return json({ error: 'json inválido' }, 400); }
@@ -215,6 +258,8 @@ async function crearPedido(request, env, url) {
   if (monto.error) return json({ error: monto.error }, 400);
 
   const id = crypto.randomUUID();
+  const ocupado = await reservarUnicos(env, idToken, carrito.lineas, catalogo?.productos, id);
+  if (ocupado) return json({ error: `"${ocupado}" lo acaba de reservar otra persona. Si su pago no se completa vuelve a estar disponible en un rato.` }, 409);
   const ahora = new Date().toISOString();
   const pedido = {
     userId: env.OWNER_UID,
@@ -443,6 +488,9 @@ async function preferenciaMP(env, pedidoId, pedido, origin) {
       notification_url: env.TIENDA_WEBHOOK_URL || `${origin}/mp/webhook`,
       statement_descriptor: 'MARPLACITY',
       metadata: { pedido: pedidoId },
+      // Vence con la reserva del equipo (`reservaLiberada`): pasado el plazo ya no se paga.
+      expires: true,
+      expiration_date_to: new Date(Date.now() + 30 * 60000).toISOString(),
     }),
   });
   const d = await r.json().catch(() => ({}));
@@ -574,6 +622,8 @@ async function sesionStripe(env, pedidoId, pedido) {
       customer_email: pedido.cliente.email || undefined,
       success_url: `${vuelta}&status=approved`,
       cancel_url: `${vuelta}&status=cancelled`,
+      // Vence con la reserva del equipo; Stripe no acepta menos de 30 minutos.
+      expires_at: Math.floor(Date.now() / 1000) + 31 * 60,
     }),
   });
   const d = await r.json().catch(() => ({}));

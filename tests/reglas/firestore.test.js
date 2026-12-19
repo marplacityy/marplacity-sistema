@@ -84,6 +84,14 @@ test('usuarios de servicio solo acceden a los datos del local que atienden', asy
   await assertFails(getDoc(doc(tienda, 'pedidos/ajeno')));
   await assertFails(setDoc(doc(tienda, 'pedidos/nuevo'), { userId: 'otra-cuenta' }));
   await assertSucceeds(updateDoc(doc(tienda, 'pedidos/pedido'), { estado: 'devuelto' }));
+  // La reserva de un equipo único: la toma la tienda, la ve el dueño y nadie más la escribe.
+  await assertSucceeds(setDoc(doc(tienda, 'reservas/r1'), { userId: 'dueno', productoId: 'x', pedidoId: 'p1' }));
+  await assertSucceeds(updateDoc(doc(tienda, 'reservas/r1'), { pedidoId: 'p2' }));
+  await assertFails(setDoc(doc(tienda, 'reservas/r2'), { userId: 'otra-cuenta' }));
+  await assertSucceeds(getDoc(doc(db('dueno'), 'reservas/r1')));
+  await assertFails(getDoc(doc(db('otra-cuenta'), 'reservas/r1')));
+  await assertFails(setDoc(doc(db('otra-cuenta'), 'reservas/r3'), { userId: 'otra-cuenta' }));
+  await assertFails(setDoc(doc(bot, 'reservas/r4'), { userId: 'dueno' }));
 });
 
 test('documentos públicos solo por token; material fiscal cerrado para usuarios', async () => {

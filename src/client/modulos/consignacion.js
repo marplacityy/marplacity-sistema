@@ -63,6 +63,16 @@ function pagoUSD(p) {
   const tc = p.tc || parseFloat(contextoApp.cfg.tc) || null;
   return tc ? (p.monto || 0) / tc : 0;
 }
+
+// Lo que vale un equipo consignado en dólares para la deuda. Uno cargado en pesos sin
+// cotización (antes de que se exigiera) se pasa al TC habitual en vez de contar 0.
+export function deudaUSD(g) {
+  if (g.precioUSD != null) return g.precioUSD || 0;
+  if (g.moneda !== 'ARS') return g.precio || 0;
+  const tc = g.tc || parseFloat(contextoApp.cfg.tc) || null;
+  const ars = g.precioARS ?? g.precio ?? 0;
+  return tc ? Math.round(ars / tc * 100) / 100 : 0;
+}
 export function renderConsig() {
   populateConsigFilters();
   populateProveedoresDL();
@@ -156,10 +166,10 @@ export function deudaLiberada(items, fijo) {
   const hoy = new Date(contextoApp.today());
   return (fijo ? items.filter(g => g.fechaEntrada).map(g => ({
     fecha: g.fechaEntrada,
-    monto: g.precioUSD || 0
+    monto: deudaUSD(g)
   })) : items.filter(g => g.status === 'vendido' && g.fechaVenta && (hoy - new Date(g.fechaVenta)) / 86400000 >= 2).map(g => ({
     fecha: g.fechaVenta,
-    monto: g.precioUSD || 0
+    monto: deudaUSD(g)
   }))).sort((a, b) => a.fecha.localeCompare(b.fecha));
 }
 
@@ -178,11 +188,11 @@ export function deudaConsignacion(itemsVista) {
     const its = idx.items.get(prov) || [];
     const fijo = its.some(g => g.tipoProveedor === 'fijo');
     // Todo lo que entró a la cuenta, incluso lo que todavía está en espera de 48 hs
-    const cargado = (fijo ? its : its.filter(g => g.status === 'vendido' && g.fechaVenta)).reduce((s, g) => s + (g.precioUSD || 0), 0);
+    const cargado = (fijo ? its : its.filter(g => g.status === 'vendido' && g.fechaVenta)).reduce((s, g) => s + (deudaUSD(g)), 0);
     const pagado = (idx.pagos.get(prov) || []).reduce((s, p) => s + pagoUSD(p), 0);
     const saldo = Math.max(0, cargado - pagado);
     deuda += saldo;
-    if (!fijo && saldo > 0) espera += its.filter(g => g.status === 'vendido' && g.fechaVenta && (hoy - new Date(g.fechaVenta)) / 86400000 < 2).reduce((s, g) => s + (g.precioUSD || 0), 0);
+    if (!fijo && saldo > 0) espera += its.filter(g => g.status === 'vendido' && g.fechaVenta && (hoy - new Date(g.fechaVenta)) / 86400000 < 2).reduce((s, g) => s + (deudaUSD(g)), 0);
   }
   return {
     deuda,
@@ -235,7 +245,7 @@ export function renderProveedores() {
     const hoy = new Date(contextoApp.today());
     const enEspera = esFijo ? [] : vendidos.filter(g => g.fechaVenta && (hoy - new Date(g.fechaVenta)) / 86400000 < 2);
     const liberadoUSD = deudaLiberada(items, esFijo).reduce((s, d) => s + d.monto, 0);
-    const esperaUSD = enEspera.reduce((s, g) => s + (g.precioUSD || 0), 0);
+    const esperaUSD = enEspera.reduce((s, g) => s + (deudaUSD(g)), 0);
     const pagosProv = _idxProv.pagos.get(prov) || [];
     const pagado = pagosProv.reduce((s, p) => s + pagoUSD(p), 0);
     const pagadoARS = pagosProv.filter(p => p.moneda === 'ARS').reduce((s, p) => s + (p.monto || 0), 0);
@@ -386,7 +396,11 @@ export function inicializarConsignacion() {
     }
     const precio = parseFloat(document.getElementById('cp-precio').value) || 0;
     const moneda = document.getElementById('cp-moneda').value;
-    const tc = parseFloat(document.getElementById('cp-tc').value) || null;
+    const tc = parseFloat(document.getElementById('cp-tc').value) || (moneda === 'ARS' ? parseFloat(contextoApp.cfg.tc) || null : null);
+    if (moneda === 'ARS' && precio && !tc) {
+      showToast('Completá el TC: sin la cotización no se puede calcular cuánto se le debe al proveedor.', true);
+      return;
+    }
     const precioUSD = moneda === 'USD' ? precio : tc ? Math.round(precio / tc * 100) / 100 : null;
     const precioARS = moneda === 'ARS' ? precio : tc ? Math.round(precio * tc) : null;
     const precioVenta = parseFloat(document.getElementById('cp-precio-venta').value) || 0;
@@ -558,7 +572,7 @@ export function inicializarConsignacion() {
           peso: 0,
           detalle: det,
           nota: g.status === 'vendido' ? 'vendido' : 'en stock',
-          debe: g.precioUSD || 0
+          debe: deudaUSD(g)
         });
       } else if (g.status === 'vendido' && g.fechaVenta) {
         const espera = (hoy - new Date(g.fechaVenta)) / 86400000 < 2;
@@ -567,7 +581,7 @@ export function inicializarConsignacion() {
           peso: 0,
           detalle: 'Vendido: ' + det,
           nota: espera ? 'en espera 48 hs' : '',
-          debe: g.precioUSD || 0,
+          debe: deudaUSD(g),
           espera
         });
       }
@@ -605,7 +619,7 @@ export function inicializarConsignacion() {
     const disponible = Math.max(0, saldo - esperaUSD);
     const dias = proveedorAging(prov);
     const sinVender = fijo ? [] : items.filter(g => g.status !== 'vendido');
-    const sinVenderUSD = sinVender.reduce((s, g) => s + (g.precioUSD || 0), 0);
+    const sinVenderUSD = sinVender.reduce((s, g) => s + (deudaUSD(g)), 0);
     const colDebe = fijo ? 'Retiros' : 'Ventas';
     const num = n => Math.abs(n) < 0.5 ? '0' : contextoApp.fmtUSD(Math.abs(n));
     document.getElementById('cc-title').textContent = 'Cuenta corriente — ' + prov + (fijo ? ' 🔁' : ' 👤');
@@ -754,7 +768,11 @@ export function inicializarConsignacion() {
     }
     const precio = parseFloat(document.getElementById('sm-valor').value) || 0;
     const moneda = document.getElementById('sm-moneda').value;
-    const tc = parseFloat(document.getElementById('sm-tc').value) || null;
+    const tc = parseFloat(document.getElementById('sm-tc').value) || (moneda === 'ARS' ? parseFloat(contextoApp.cfg.tc) || null : null);
+    if (moneda === 'ARS' && precio && !tc) {
+      showToast('Completá el TC: sin la cotización no se puede calcular cuánto se le debe al proveedor.', true);
+      return;
+    }
     const precioUSD = moneda === 'USD' ? precio : tc ? Math.round(precio / tc * 100) / 100 : null;
     const precioARS = moneda === 'ARS' ? precio : tc ? Math.round(precio * tc) : null;
     const status = document.getElementById('sm-status').value;
@@ -781,7 +799,7 @@ export function inicializarConsignacion() {
       estadoProducto: document.getElementById('sm-estado-prod').value.trim(),
       notas: document.getElementById('sm-notas').value.trim(),
       status,
-      fechaVenta: status === 'vendido' ? document.getElementById('sm-fecha-venta').value || null : null
+      fechaVenta: status === 'vendido' ? document.getElementById('sm-fecha-venta').value || contextoApp.today() : null
     };
     const btn = document.getElementById('stock-modal-save-btn');
     btn.disabled = true;

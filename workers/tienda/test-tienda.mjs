@@ -4,7 +4,7 @@
  *   node workers/tienda/test-tienda.mjs
  */
 import assert from 'node:assert/strict';
-import { validarPedido, montoDelPedido, lineasDelPedido, firmaMPValida, firmaStripeValida } from './worker.js';
+import { validarPedido, montoDelPedido, lineasDelPedido, firmaMPValida, firmaStripeValida, reservaLiberada } from './worker.js';
 import { elegirImagenes, slugFoto, nombreParaAmazon, urlSubidaStorage, urlPublicaSegura, candidatosDeGoogle } from './fotos.js';
 
 // ── urlPublicaSegura y candidatosDeGoogle ──
@@ -67,6 +67,19 @@ assert.ok(validarPedido({ productoId: 'x', pago: 'mp', entrega: 'retiro', nombre
   assert.equal(lineasDelPedido([{ id: 'x', cantidad: 1 }], productos).estado, 404, 'producto que ya no está');
   assert.ok(lineasDelPedido([{ id: 'b', cantidad: 2 }], productos).error, 'un usado es una sola unidad');
   assert.ok(lineasDelPedido([{ id: 'c', cantidad: 1 }], productos).error, 'sin precio no se vende');
+}
+
+// ── reservaLiberada ──
+{
+  const ahora = Date.parse('2026-12-19T12:00:00Z');
+  const hace = min => new Date(ahora - min * 60000).toISOString();
+  assert.equal(reservaLiberada(null, ahora), true, 'pedido que no llegó a guardarse');
+  assert.equal(reservaLiberada({ estado: 'creado', creado: hace(10) }, ahora), false, 'pagando: sigue reservado');
+  assert.equal(reservaLiberada({ estado: 'creado', creado: hace(40) }, ahora), true, 'vencido sin pagar');
+  assert.equal(reservaLiberada({ estado: 'pendiente', actualizado: hace(60) }, ahora), false, 'pago en efectivo en curso');
+  assert.equal(reservaLiberada({ estado: 'pendiente', actualizado: hace(5000) }, ahora), true);
+  for (const estado of ['rechazado', 'cancelado', 'devuelto']) assert.equal(reservaLiberada({ estado, creado: hace(1) }, ahora), true, estado);
+  for (const estado of ['pagado', 'reservado', 'entregado']) assert.equal(reservaLiberada({ estado, creado: hace(99999) }, ahora), false, estado);
 }
 
 // ── montoDelPedido ──

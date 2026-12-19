@@ -90,3 +90,21 @@ export async function escribirDoc(env, idToken, path, obj) {
   }
   return campos((await r.json()).fields);
 }
+
+/**
+ * Crea un documento solo si todavía no existe. Devuelve true si lo creó y false si ya
+ * estaba (otro pedido lo tomó primero); cualquier otro problema explota. Sirve de
+ * candado: Firestore garantiza que de dos creaciones a la vez gana una sola.
+ */
+export async function crearSiNoExiste(env, idToken, path, obj) {
+  const r = await fetch(`${base(env)}/${path}?currentDocument.exists=false`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ fields: aCampos(obj) }),
+  });
+  if (r.ok) return true;
+  const detalle = await r.text();
+  if (r.status === 409 || /FAILED_PRECONDITION|ALREADY_EXISTS/.test(detalle)) return false;
+  console.log('no se pudo crear', path, r.status, detalle);
+  throw new Error(`Firestore rechazo la escritura (${r.status})`);
+}

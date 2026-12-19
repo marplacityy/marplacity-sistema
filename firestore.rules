@@ -274,6 +274,14 @@ service cloud.firestore {
         && request.resource.data.estado in ['entregado', 'cancelado']);
     }
 
+    // Candado de las unidades únicas de la tienda (un equipo usado): lo toma el Worker
+    // al crear un pedido para que dos clientes no paguen el mismo equipo.
+    match /reservas/{docId} {
+      allow read: if owns() || (esTienda() && datoDelLocal());
+      allow create: if esTienda() && escribeParaElLocal();
+      allow update: if esTienda() && datoDelLocal() && escribeParaElLocal();
+    }
+
     match /docs_publicos/{token} {
       allow get:    if true;
       allow list:   if false;

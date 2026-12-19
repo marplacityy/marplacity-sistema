@@ -26,7 +26,7 @@ Ya está emitido, para **homologación**:
 | dato | valor |
 |---|---|
 | alias | `marplacityy` |
-| CUIT | 23943597669 |
+| CUIT | el del titular (en `ARCA_CUIT` del panel de Cloudflare; no va en el repo, que es público) |
 | emisor | `CN=Computadores Test, O=AFIP, C=AR` (la CA de homologación) |
 | vigencia | 30/08/2026 → 29/08/2028 |
 | archivos | `~/arca-certs/marplacity.crt` y `.key`, **fuera del repo** |
@@ -225,7 +225,7 @@ El contenido del QR sale de la especificación oficial, no se inventa: la URL fi
 con estos campos y en este orden:
 
 ```json
-{"ver":1,"fecha":"2026-08-30","cuit":23943597669,"ptoVta":1,"tipoCmp":6,"nroCmp":2,
+{"ver":1,"fecha":"2026-08-30","cuit":20111111112,"ptoVta":1,"tipoCmp":6,"nroCmp":2,
  "importe":9000,"moneda":"PES","ctz":1,"tipoDocRec":99,"nroDocRec":0,
  "tipoCodAut":"E","codAut":86350827386997}
 ```
