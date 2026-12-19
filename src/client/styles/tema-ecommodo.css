@@ -123,6 +123,8 @@ input[type=checkbox],input[type=radio]{accent-color:var(--accent);}
 }
 .sugerencias{
   position:absolute;left:0;right:0;z-index:60;max-height:min(300px,40vh);overflow-y:auto;overscroll-behavior:contain;
+  /* en un campo angosto (la ventana de editar, en el celular) la lista es más ancha que él */
+  min-width:min(260px,calc(100vw - 5rem));
   background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);box-shadow:var(--shadow-lg);scroll-padding-top:32px;
 }
 .sugerencias .sug-grupo{position:sticky;top:0;background:var(--surface-hover);padding:7px 12px;font-size:.6875rem;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--text2);}

@@ -160,7 +160,7 @@ onSnapshot(myQ(col))  →  applySnap('nombre', snap)  →  contextoApp.X  →  d
 
 - **Venta → stock (`handleStockFromIngreso`, `modulos/stock.js`)**: `permuta` mete el equipo en `stock` (matcheando IMEI); `imei` pasa el item a `status:'vendido'`.
 - **POS** (`modulos/pos.js`): la página `ingresos` es el carrito. Items con `tipo` (`eq`, `consig`, `inv`, `rep`, `imp`) + `refId` hacia la colección de origen.
-- **Modelos de Apple para elegir** (`shared/modelos-apple.js`): la lista que se despliega en "Descripción del item" de Stock, con el campo armado por `conSugerencias()` (`core/sugerencias.js`, sirve para cualquier input). Cuando Apple saca un equipo se agrega ahí, en orden y escrito como lo entiende la tienda.
+- **Modelos de Apple para elegir** (`shared/modelos-apple.js`): la lista que se despliega en "Descripción del item" de Stock, en "Producto" de Consignación y en la ventana de editar un equipo (la misma para los dos), con el campo armado por `conSugerencias()` (`core/sugerencias.js`, sirve para cualquier input, también adentro de un `.modal`). Cuando Apple saca un equipo se agrega ahí, en orden y escrito como lo entiende la tienda.
 - **3uTools**: `import3uTools` / `parse3uReport` en `modulos/stock.js`.
 
 ### Impresión (tres caminos)

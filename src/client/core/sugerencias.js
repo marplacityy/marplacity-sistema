@@ -52,14 +52,21 @@ export function conSugerencias(inputId, buscar) {
     acomodar();
   }
   // Que la lista no quede tapada por el borde de la pantalla ni, en el celular, por el
-  // teclado o la barra de abajo
+  // teclado o la barra de abajo. Adentro de una ventana (.modal) la que se desliza es la
+  // ventana, no la página de atrás. Si ni deslizando entra, la lista se achica.
   function acomodar() {
     if (lista.hidden) return;
+    lista.style.maxHeight = '';
     const v = window.visualViewport;
+    const ventana = input.closest('.modal')?.getBoundingClientRect();
     const barra = document.querySelector('.mobile-bar')?.getBoundingClientRect();
-    const piso = Math.min(v ? v.offsetTop + v.height : innerHeight, barra?.height ? barra.top : Infinity);
-    const sobra = lista.getBoundingClientRect().bottom + 8 - piso;
-    if (sobra > 0) window.scrollBy(0, Math.min(sobra, Math.max(0, input.getBoundingClientRect().top - 8)));
+    const piso = Math.min(v ? v.offsetTop + v.height : innerHeight, ventana ? ventana.bottom : barra?.height ? barra.top : Infinity);
+    const sobra = () => lista.getBoundingClientRect().bottom + 8 - piso;
+    if (sobra() <= 0) return;
+    const lugarArriba = Math.max(0, input.getBoundingClientRect().top - (ventana ? ventana.top : 0) - 8);
+    // de un salto: la página desliza con animación y la medida de abajo saldría vieja
+    (input.closest('.modal') || window).scrollBy({ top: Math.min(sobra(), lugarArriba), behavior: 'instant' });
+    if (sobra() > 0) lista.style.maxHeight = Math.max(132, lista.offsetHeight - sobra()) + 'px';
   }
   function elegir(op) {
     input.value = op.textContent;

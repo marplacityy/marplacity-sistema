@@ -996,3 +996,61 @@ test('la lista de precios lleva el precio de venta y nunca el costo', async ({ p
   await expect(page.locator('#pl-aviso')).toBeHidden();
   expect(errores).toEqual([]);
 });
+
+test('la lista de modelos también está al cargar una consignación y al editar un equipo', async ({ page }) => {
+  const errores = await preparar(page);
+  await entrar(page);
+  const opciones = id => page.locator(`#${id}-sugerencias [role=option]`);
+  const adentroDeLaVentana = () => page.evaluate(() => {
+    const caja = s => document.querySelector(s).getBoundingClientRect();
+    const lista = caja('#sm-nombre-sugerencias'), ventana = caja('#stock-edit-modal .modal');
+    return lista.height > 100 && lista.top >= ventana.top && lista.bottom <= ventana.bottom && lista.bottom <= innerHeight;
+  });
+
+  // Consignación: el producto se elige o se escribe
+  await ir(page, 'consig');
+  const producto = page.locator('#cp-producto');
+  await producto.click();
+  await expect(opciones('cp-producto').first()).toHaveText('iPhone 11');
+  await producto.pressSequentially('18');
+  await expect(opciones('cp-producto')).toHaveText(['iPhone 18 Pro', 'iPhone 18 Pro Max']);
+  await page.screenshot({ path: '.runtime/consig-lista.png' });
+  await opciones('cp-producto').nth(1).click();
+  await expect(producto).toHaveValue('iPhone 18 Pro Max');
+  await expect(page.locator('#cp-producto-sugerencias')).toBeHidden();
+  await producto.fill('Motorola Edge 60');
+  await expect(page.locator('#cp-producto-sugerencias')).toBeHidden();
+
+  // Editar un equipo del stock: abrir la ventana no despliega la lista; tocar el campo, sí
+  await ir(page, 'stock');
+  await page.evaluate(() => window.editarStock('equipo-1'));
+  await expect(page.locator('#stock-edit-modal')).toHaveClass(/open/);
+  const nombre = page.locator('#sm-nombre'), lista = page.locator('#sm-nombre-sugerencias');
+  await expect(nombre).toHaveValue('iPhone 15');
+  await expect(lista).toBeHidden();
+  await nombre.click();
+  await expect(opciones('sm-nombre')).toHaveText(['iPhone 15', 'iPhone 15 Plus', 'iPhone 15 Pro', 'iPhone 15 Pro Max']);
+  // con el campo vacío salen todos, y la lista queda entera adentro de la ventana
+  await nombre.fill('');
+  await expect(opciones('sm-nombre').first()).toHaveText('iPhone 11');
+  expect(await adentroDeLaVentana()).toBe(true);
+  await page.locator('#stock-edit-modal .modal').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  await page.screenshot({ path: '.runtime/editar-lista.png' });
+  await nombre.pressSequentially('15 pro m');
+  await opciones('sm-nombre').first().click();
+  await expect(nombre).toHaveValue('iPhone 15 Pro Max');
+  await page.locator('#stock-modal-save-btn').click();
+  await expect.poll(() => page.evaluate(() => window.__datosPrueba.leer('stock/equipo-1').nombre)).toBe('iPhone 15 Pro Max');
+  await expect(page.locator('#stock-edit-modal')).not.toHaveClass(/open/);
+
+  // Editar una consignación: es la misma ventana
+  await ir(page, 'consig');
+  await page.evaluate(() => window.editarConsig('consig-1'));
+  await expect(page.locator('#stock-edit-modal')).toHaveClass(/open/);
+  await expect(nombre).toHaveValue('iPhone 14');
+  await nombre.click();
+  await opciones('sm-nombre').filter({ hasText: /^iPhone 14 Pro$/ }).click();
+  await page.locator('#stock-modal-save-btn').click();
+  await expect.poll(() => page.evaluate(() => window.__datosPrueba.leer('consig/consig-1').producto)).toBe('iPhone 14 Pro');
+  expect(errores).toEqual([]);
+});

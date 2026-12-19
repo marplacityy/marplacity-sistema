@@ -5,6 +5,8 @@ import { esc, saveCfgData, showToast } from '../core/interfaz.js';
 import { setSyncDot } from '../core/datos.js';
 import { addDoc, serverTimestamp, updateDoc, doc, deleteDoc, writeBatch } from 'firebase/firestore';
 import { printTicket80 } from './pos.js';
+import { conSugerencias } from '../core/sugerencias.js';
+import { sugerirModelos } from '../../shared/modelos-apple.js';
 
 const EDITAR_PROVEEDORES = '__editar__';
 
@@ -323,6 +325,7 @@ export function renderPagos() {
   `).join('');
 }
 export function inicializarConsignacion() {
+  conSugerencias('cp-producto', sugerirModelos);
   // ── Consignación ──────────────────────────────────────
   contextoApp.consigTabActual = 'productos';
   window.setConsigTab = function (tab, btn) {

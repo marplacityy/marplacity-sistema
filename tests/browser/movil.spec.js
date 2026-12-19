@@ -24,7 +24,7 @@ test('la lista de modelos de Stock se puede tocar y deslizar en el celular', asy
   await expect.poll(() => page.evaluate(() => {
     const caja = s => document.querySelector(s).getBoundingClientRect();
     const lista = caja('#st-nombre-sugerencias');
-    return lista.top - caja('#st-nombre').bottom < 8 && lista.bottom <= caja('.mobile-bar').top;
+    return lista.top - caja('#st-nombre').bottom < 8 && lista.bottom <= caja('.mobile-bar').top && lista.height > 200;
   })).toBe(true);
   await page.screenshot({ path: '.runtime/stock-celular.png' });
   expect(await lista.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
@@ -99,5 +99,46 @@ test('Reportes se lee en el celular sin deslizar de costado', async ({ page }) =
   expect(m.contenido).toBeLessThanOrEqual(m.ancho + 2);
   expect(m.derecha).toBeLessThanOrEqual(m.ancho);
   await page.screenshot({ path: '.runtime/reportes-celular-buscar.png', fullPage: true });
+  expect(errores).toEqual([]);
+});
+
+test('en el celular la lista de modelos entra en la ventana de editar y en Consignación', async ({ page }) => {
+  const errores = await preparar(page);
+  await entrar(page);
+  await ir(page, 'stock');
+  await page.evaluate(() => window.editarStock('equipo-1'));
+  const ventana = page.locator('#stock-edit-modal .modal'), lista = page.locator('#sm-nombre-sugerencias');
+  await ventana.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+  await page.locator('#sm-nombre').tap();
+  await page.locator('#sm-nombre').fill('');
+  await expect(lista.locator('[role=option]').first()).toHaveText('iPhone 11');
+  // entera a la vista: adentro de la ventana y de la pantalla, y se desliza
+  await expect.poll(() => page.evaluate(() => {
+    const caja = s => document.querySelector(s).getBoundingClientRect();
+    const l = caja('#sm-nombre-sugerencias'), v = caja('#stock-edit-modal .modal');
+    return l.height > 200 && l.width >= 240 && l.top >= v.top && l.bottom <= v.bottom && l.bottom <= innerHeight && l.right <= v.right;
+  })).toBe(true);
+  expect(await lista.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  await page.screenshot({ path: '.runtime/editar-celular.png' });
+  await page.locator('#sm-nombre').pressSequentially('17 pro');
+  await lista.locator('[role=option]', { hasText: 'iPhone 17 Pro Max' }).tap();
+  await expect(page.locator('#sm-nombre')).toHaveValue('iPhone 17 Pro Max');
+  await expect(lista).toBeHidden();
+  await page.evaluate(() => window.closeStockModal());
+
+  await ir(page, 'consig');
+  await page.locator('#cp-producto').tap();
+  const listaC = page.locator('#cp-producto-sugerencias');
+  await expect(listaC).toBeVisible();
+  await expect.poll(() => page.evaluate(() => {
+    const caja = s => document.querySelector(s).getBoundingClientRect();
+    const l = caja('#cp-producto-sugerencias');
+    // pegada al campo, por encima de la barra y sin achicarse cuando hay lugar
+    return l.top - caja('#cp-producto').bottom < 8 && l.bottom <= caja('.mobile-bar').top && l.height > 200;
+  })).toBe(true);
+  await page.screenshot({ path: '.runtime/consig-celular.png' });
+  await page.locator('#cp-producto').pressSequentially('air m5');
+  await listaC.locator('[role=option]').first().tap();
+  await expect(page.locator('#cp-producto')).toHaveValue(/^MacBook Air M5/);
   expect(errores).toEqual([]);
 });

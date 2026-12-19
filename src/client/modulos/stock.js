@@ -266,6 +266,8 @@ function gananciaHTML(s) {
 // ── Stock edit ──
 export function inicializarStock() {
   conSugerencias('st-nombre', sugerirModelos);
+  // la ventana de editar es la misma para un equipo del stock y uno de consignación
+  conSugerencias('sm-nombre', sugerirModelos);
   /** El precio de venta de un equipo, cambiado desde la lista. Vacío o 0 lo deja sin precio. */
   window.precioVentaStock = async function (id, valor) {
     const s = contextoApp.stockItems.find(x => x.id === id);
