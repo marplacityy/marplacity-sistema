@@ -19,6 +19,7 @@ import { populateICatSelects, renderInv } from '../modulos/inventario.js';
 import { cargarClientes, renderClientes } from '../modulos/clientes.js';
 import { renderArcaBanner } from '../modulos/arca.js';
 import { initFacturador } from '../modulos/facturador.js';
+import { renderHistorialArca } from '../modulos/historial-arca.js';
 import { agPintar, agPintarFichas } from '../modulos/asistente.js';
 import { renderCatalogo, renderPedidos } from '../modulos/catalogo.js';
 import { populateProveedoresDL, populateConsigFilters, renderConsig, renderProveedores, renderPagos } from '../modulos/consignacion.js';
@@ -272,7 +273,10 @@ export function inicializarInterfaz() {
       renderIngresos();
       renderArcaBanner();
     }
-    if (page === 'facturador') initFacturador();
+    if (page === 'facturador') {
+      initFacturador();
+      renderHistorialArca();
+    }
     if (page === 'asistente') {
       agPintar();
       agPintarFichas();

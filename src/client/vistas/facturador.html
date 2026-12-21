@@ -6,6 +6,27 @@
 
       <div id="fac-banner"></div>
 
+      <div class="period-tabs">
+        <button class="ptab active" id="fac-tab-emitir" data-click="facVista" data-args='["emitir"]'>Emitir</button>
+        <button class="ptab" id="fac-tab-historial" data-click="facVista" data-args='["historial"]'>Historial</button>
+      </div>
+
+      <div id="fac-vista-historial" style="display:none;">
+        <div class="filters-bar">
+          <select id="fah-periodo" aria-label="Período" data-change="renderHistorialArca"></select>
+          <select id="fah-letra" aria-label="Tipo de factura" data-change="renderHistorialArca">
+            <option value="">Facturas A y B</option>
+            <option value="A">Solo A</option>
+            <option value="B">Solo B</option>
+          </select>
+        </div>
+        <div id="fah-totales" class="gf-summary"></div>
+        <div id="fah-pruebas"></div>
+        <div class="card" id="fah-lista"></div>
+        <p style="font-size:12px;color:var(--text3);">Son las facturas emitidas desde este sistema, las de una venta y las hechas a mano. Las notas de crédito restan. El IVA es el que facturaste: para saber cuánto pagar hay que descontarle el de tus compras.</p>
+      </div>
+
+      <div id="fac-vista-emitir">
       <div class="card">
         <div class="card-title">Cliente</div>
         <div class="grid2">
@@ -58,4 +79,5 @@
       </div>
 
       <div id="fac-resultado"></div>
+      </div>
     </div>

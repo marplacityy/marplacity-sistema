@@ -36,6 +36,7 @@ import { inicializarFotosFaltantes } from './modulos/fotos-faltantes.js';
 import { inicializarPublicarSola } from './modulos/publicar-sola.js';
 import { inicializarAsistente } from './modulos/asistente.js';
 import { inicializarFacturador } from './modulos/facturador.js';
+import { inicializarHistorialArca } from './modulos/historial-arca.js';
 import { inicializarSesion } from './core/sesion.js';
 import { activarEventos } from './core/eventos.js';
 
@@ -78,6 +79,7 @@ export async function iniciarSistema() {
   inicializarPublicarSola();
   inicializarAsistente();
   inicializarFacturador();
+  inicializarHistorialArca();
   inicializarSesion();
 }
 

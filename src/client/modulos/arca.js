@@ -439,7 +439,7 @@ export function inicializarArca() {
     d.text('IVA Responsable Inscripto', 14, y);
     d.setFontSize(13);
     d.setFont(undefined, 'bold');
-    d.text('FACTURA ' + c.letra, 196, 19, {
+    d.text((c.esNotaCredito ? 'NOTA DE CRÉDITO ' : 'FACTURA ') + c.letra, 196, 19, {
       align: 'right'
     });
     d.setFontSize(9);
@@ -546,7 +546,7 @@ export function inicializarArca() {
       });
       d.setTextColor(0, 0, 0);
     }
-    d.save(`Factura_${c.letra}_${num}.pdf`);
+    d.save(`${c.esNotaCredito ? 'Nota_de_credito' : 'Factura'}_${c.letra}_${num}.pdf`);
   };
 
   /**

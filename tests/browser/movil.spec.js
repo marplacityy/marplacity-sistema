@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { preparar, entrar, ir } from './ayudas.js';
+import { preparar, entrar, ir, cargarComprobantes } from './ayudas.js';
 
 test('inicio y ventas se pueden usar desde una pantalla de celular', async ({ page }) => {
   const errores = await preparar(page);
@@ -140,5 +140,18 @@ test('en el celular la lista de modelos entra en la ventana de editar y en Consi
   await page.locator('#cp-producto').pressSequentially('air m5');
   await listaC.locator('[role=option]').first().tap();
   await expect(page.locator('#cp-producto')).toHaveValue(/^MacBook Air M5/);
+  expect(errores).toEqual([]);
+});
+
+test('el historial del facturador entra en el celular', async ({ page }) => {
+  const errores = await preparar(page);
+  await entrar(page);
+  await cargarComprobantes(page);
+  await ir(page, 'facturador');
+  await page.locator('#fac-tab-historial').tap();
+  await expect(page.locator('#fah-lista tbody tr')).toHaveCount(4);
+  await page.screenshot({ path: '.runtime/historial-arca-celular.png', fullPage: true });
+  const medidas = await page.evaluate(() => ({ ancho: window.innerWidth, contenido: document.documentElement.scrollWidth }));
+  expect(medidas.contenido).toBeLessThanOrEqual(medidas.ancho + 2);
   expect(errores).toEqual([]);
 });

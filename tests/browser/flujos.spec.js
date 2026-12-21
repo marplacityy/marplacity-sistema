@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { preparar, entrar, ir } from './ayudas.js';
+import { preparar, entrar, ir, cargarComprobantes } from './ayudas.js';
 import { readFile } from 'node:fs/promises';
 
 test('las 24 pantallas cargan y los controles mantienen sus funciones', async ({ page }) => {
@@ -1052,5 +1052,33 @@ test('la lista de modelos también está al cargar una consignación y al editar
   await opciones('sm-nombre').filter({ hasText: /^iPhone 14 Pro$/ }).click();
   await page.locator('#stock-modal-save-btn').click();
   await expect.poll(() => page.evaluate(() => window.__datosPrueba.leer('consig/consig-1').producto)).toBe('iPhone 14 Pro');
+  expect(errores).toEqual([]);
+});
+
+test('el historial del facturador suma lo facturado y el IVA, y resta las notas de crédito', async ({ page }) => {
+  const errores = await preparar(page);
+  await entrar(page);
+  await cargarComprobantes(page);
+  await ir(page, 'facturador');
+  await page.locator('#fac-tab-historial').click();
+  await expect(page.locator('#fac-vista-emitir')).toBeHidden();
+  await expect(page.locator('#fah-lista tbody tr')).toHaveCount(4);
+  await expect(page.locator('#fah-total .val')).toHaveText('$ 122.210,61');
+  await expect(page.locator('#fah-iva .val')).toHaveText('$ 21.210,11');
+  await expect(page.locator('#fah-a .val')).toHaveText('$ 121.000,00');
+  await expect(page.locator('#fah-b .val')).toHaveText('$ 1.210,61');
+  await expect(page.locator('#fah-lista')).toContainText('Empresa <b>SA</b>');
+  await page.screenshot({ path: '.runtime/historial-arca.png', fullPage: true });
+  await page.locator('#fah-letra').selectOption('A');
+  await expect(page.locator('#fah-lista tbody tr')).toHaveCount(1);
+  await page.locator('#fah-periodo').selectOption('');
+  await expect(page.locator('#fah-total .val')).toHaveText('$ 121.121,00');
+  await page.locator('#fah-lista tbody tr', { hasText: '0003-00000007' }).getByRole('button', { name: 'Ver' }).click();
+  await expect(page.locator('#fea-modal')).toHaveClass(/open/);
+  await expect(page.locator('#fea-resultado')).toContainText('autorizada por ARCA');
+  await expect(page.locator('#fea-form')).toBeHidden();
+  const descarga = page.waitForEvent('download');
+  await page.locator('#fea-resultado').getByRole('button', { name: /PDF/ }).click();
+  expect((await descarga).suggestedFilename()).toBe('Factura_A_0003-00000007.pdf');
   expect(errores).toEqual([]);
 });

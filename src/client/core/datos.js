@@ -5,6 +5,7 @@ import { showToast, updateConceptosDL, renderCatTags, populateCatSelects, render
 import { buildMonthChips, refreshDropdowns, renderListado } from '../modulos/gastos.js';
 import { renderReporte } from '../modulos/reportes.js';
 import { renderIngresos } from '../modulos/ingresos.js';
+import { renderHistorialArca } from '../modulos/historial-arca.js';
 import { renderHome } from '../modulos/inicio.js';
 import { renderPosGrid } from '../modulos/pos.js';
 import { renderReps } from '../modulos/reparaciones.js';
@@ -301,6 +302,7 @@ export async function init() {
         contextoApp.comprobantes.sort((a, b) => (b.emitidoEn || '').localeCompare(a.emitidoEn || ''));
       }
       if (contextoApp.currentPage === 'facturas') deb('inc', renderIngresos);
+      if (contextoApp.currentPage === 'facturador') deb('fah', renderHistorialArca);
       setSyncDot('ok');
     }, snapErr);
     // clientes: no se trae al arrancar. Se suscribe al entrar a la pantalla (ver goTo).
